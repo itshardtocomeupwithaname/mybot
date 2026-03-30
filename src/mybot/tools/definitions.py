@@ -1,0 +1,184 @@
+"""
+供 Anthropic Messages API 使用的工具声明与本地执行入口。
+
+- TOOLS: 传给 client.messages.create(..., tools=...) 的 schema 列表（名称、描述、参数 JSON Schema）。
+- build_tool_registry 返回的 handlers: 名称 -> 可调用对象，在 agent 里按 tool_use 实际执行；
+  路径类工具均在 settings.workdir 下通过 safe_path 约束，bash 的 cwd 同为 workdir。
+"""
+
+from __future__ import annotations
+
+from typing import Any, Callable
+
+from mybot.config import Settings
+from mybot.tools.filesystem import run_edit, run_read, run_write
+from mybot.tools.shell import run_bash
+from mybot.tools.web import run_web_fetch, run_web_search
+
+# 工具名 -> 实现函数；须返回 str，作为 tool_result 回传给模型。
+# ToolHandlers 是一个字典，键是工具名，值是可调用对象
+# callable 是可调用对象，即可以被调用的函数
+# ... 表示可变参数，即可以传递任意数量的参数
+# str 表示返回值类型，即返回一个字符串
+ToolHandlers = dict[str, Callable[..., str]]
+
+
+# 不能去掉这个 TOOLS list，因为它是整个工具系统的“声明”部分 —— LLM 或 API 客户端调用时，用于告诉大模型有哪些可用工具以及每个工具的参数和说明。
+# 如果不提供这个 list，模型就不会知道可以调用什么工具、各工具如何调用（比如需要哪些参数、类型为何）以及这些工具的功能描述，从而无法让 LLM 正确地动态选择或建议工具调用方案。
+# Anthropic 或 OpenAI 的 messages.create 之类的接口设计，就是要求你把所有工具 schema 列表以 tools= 参数传入，缺失就完全不能用工具调用能力，只能做基础对话/文本生成。
+# 结论：不能不提供，必须有。
+
+# 是的，这个 TOOLS 列表的格式是必须固定的：它应该是一个包含多个字典的 list，
+# 每个字典都要包含至少 "name"（工具名）, "description"（描述）, 以及 "input_schema"（参数 JSON Schema）。
+# 这样才能让 LLM 或 API 正确识别可用工具、参数类型和用途。
+TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "bash",
+        "description": "Run a shell command.",  # 用于执行命令行指令
+        "input_schema": {
+            "type": "object",
+            "properties": {"command": {"type": "string"}},
+            "required": ["command"],
+        },
+    },
+    {
+        "name": "read_file",
+        "description": "Read file contents.",  # 读取文件内容
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "write_file",
+        "description": "Write content to file.",  # 写入文件内容
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "content": {"type": "string"},
+            },
+            "required": ["path", "content"],
+        },
+    },
+    {
+        "name": "edit_file",
+        "description": "Replace exact text in file.",  # 查找文件内容并替换
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "old_text": {"type": "string"},
+                "new_text": {"type": "string"},
+            },
+            "required": ["path", "old_text", "new_text"],
+        },
+    },
+    {
+        "name": "web_search",
+        "description": (
+            "Search the web for current information using DuckDuckGo text search (ddgs package; no API key). "
+            "Returns titles, URLs, and snippets."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search query"},
+                "max_results": {
+                    "type": "integer",
+                    "description": "Max related result lines (1–20, default 8)",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "web_fetch",
+        "description": (
+            "Fetch a public web page by URL and return extracted main content as Markdown "
+            "(uses ddgs extract; only http/https)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "Full URL (https://...)",
+                },
+                "max_chars": {
+                    "type": "integer",
+                    "description": "Max characters of markdown to return (default 50000, cap 200000)",
+                },
+            },
+            "required": ["url"],
+        },
+    },
+    {
+        "name": "compact",
+        "description": "Trigger manual conversation compression.",  # 手动摘要历史
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "focus": {
+                    "type": "string",
+                    "description": "What to preserve in the summary",
+                },
+            },
+        },
+    },
+]
+
+
+def build_tool_registry(settings: Settings) -> tuple[ToolHandlers, list[dict[str, Any]]]:
+    """
+    根据当前配置构造工具处理器映射与（不变的）TOOLS 列表。
+
+    返回 (handlers, tools)，供 REPL/agent 中 create_client 循环使用。
+    compact 的 handler 仅占位；是否在消息层压缩由 agent 根据 tool 名称分支处理。
+    """
+    wd = settings.workdir # 工作目录，即沙箱目录
+
+    # 手动压缩请求的处理器
+    # **_kw: Any 表示可变参数，即可以传递任意数量的参数
+    def _compact(**_kw: Any) -> str:
+        # 手动压缩请求
+        return "Manual compression requested."
+
+    # handler 的格式其实可以更灵活，比如用嵌套 def 函数，也可以写成标准函数，主要是接口要接受参数并能调底层函数即可
+    def bash_handler(command: str, **_kw) -> str:
+        return run_bash(command, wd)
+
+    def read_file_handler(path: str, limit: int = None, **_kw) -> str:
+        return run_read(path, wd, limit)
+
+    def write_file_handler(path: str, content: str, **_kw) -> str:
+        return run_write(path, content, wd)
+
+    def edit_file_handler(path: str, old_text: str, new_text: str, **_kw) -> str:
+        return run_edit(path, old_text, new_text, wd)
+
+    def web_search_handler(
+        query: str, max_results: int | None = None, **_kw: Any
+    ) -> str:
+        return run_web_search(query, max_results)
+
+    def web_fetch_handler(url: str, max_chars: int | None = None, **_kw: Any) -> str:
+        return run_web_fetch(url, max_chars)
+
+    # handlers 的作用是将工具名称（tool name）映射到对应的处理函数（handler），即 toolname -> function
+    handlers: ToolHandlers = {
+        "bash": bash_handler,
+        "read_file": read_file_handler,
+        "write_file": write_file_handler,
+        "edit_file": edit_file_handler,
+        "web_search": web_search_handler,
+        "web_fetch": web_fetch_handler,
+        "compact": _compact,
+    }
+    # handlers 是工具处理器映射，tool_name -> handler
+    # TOOLS 是工具列表，每个元素是一个字典，字典中包含 name、description、input_schema 键
+    return handlers, TOOLS
