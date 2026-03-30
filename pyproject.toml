@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mybot"
 version = "0.1.0"
-description = "Minimal coding agent with three-layer context compression (from s06 pattern)."
+description = "Local coding agent: Anthropic Messages + tools, three-layer context compaction, Typer/Rich CLI."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

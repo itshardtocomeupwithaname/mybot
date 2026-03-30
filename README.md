@@ -1,97 +1,154 @@
 # mybot
 
-精简版**编程智能体**，带**三层上下文压缩**，从 `s06_context_compact.py` 教学模式中抽取并模块化（配套仓库 `learn-claude-code`）。
+本地运行的 **编程与自动化智能体**：基于 Anthropic Messages API，在可配置工作区内使用 **工具调用**、**三层上下文压缩**，并配有 **Typer + Rich** 终端界面（欢迎面板、流式着色输出、Markdown 面板）。
 
-## 功能
+---
 
-- **智能体循环**：Anthropic Messages API + 工具调用，直到模型不再请求工具。
-- **工具**（在 `config.json` 的 `workdir` 下沙箱执行）：`bash`、`read_file`、`write_file`、`edit_file`、`compact`。
-- **第 1 层 — micro**：每次调用 LLM 前，将较早的 `tool_result` 字符串替换为简短占位符（保留最近 `keep_recent` 条结果）。
-- **第 2 层 — auto**：若 `input_tokens` 超过 `token_threshold`，将完整历史写入 `.transcripts/*.jsonl`；对**较早**消息做结构化摘要（摘要输入为老段序列化的**后缀**截断至 `summarize_max_chars`），**列表末尾 `summarize_tail_messages` 条 message**保持原文接在后面（必要时微调分割点使尾部以 `user` 开头）；再交给后续 `messages.create`。
-- **第 3 层 — manual**：模型可调用 `compact` 工具；宿主随后走与第 2 层相同的摘要流程。
-- **UTF-8**：文件系统工具与 transcript JSONL 使用 UTF-8；摘要请求体使用 `ensure_ascii=False`，中文（及其他非 ASCII）在日志中可读。
+## 特性概览
+
+| 模块 | 说明 |
+|------|------|
+| **Agent** | `messages.stream` 流式生成；`stop_reason == tool_use` 时执行工具并续写，直至普通文本结束。 |
+| **工具** | 在 `workdir` 沙箱内：`bash`、`read_file`、`write_file`、`edit_file`；联网：`web_search`（ddgs）、`web_fetch`；以及 `compact` 手动压缩。 |
+| **压缩** | **micro**：较早 `tool_result` 占位；**auto**：`input_tokens` 超阈值时摘要老历史并写入 transcript；**manual**：模型调用 `compact`。 |
+| **CLI** | Typer（`-h` / `--help`、`--config`）；Rich（横幅、`You ›` / `Assistant ›` 风格、非流式 Markdown 面板）。 |
+| **配置** | 默认 `~/.mybot/config.json`，缺失键自动补全；系统提示含主机本地时间与工作区说明（英文）。 |
+
+---
 
 ## 环境要求
 
-- Python **3.10+**
-- Anthropic API Key（写入 `config.json` 的 `anthropic_api_key`）及有效的 `model_id`。
+- Python **≥ 3.10**
+- 有效的 **Anthropic API**（或兼容 **`anthropic_base_url`** 的代理/自建兼容端）与 **`model_id`**
+
+---
 
 ## 安装
 
 ```bash
-cd mybot
+cd mybot   # 已克隆或解压后的项目根目录
 python -m venv .venv
-.venv\Scripts\activate   # Windows
+
+# Windows
+.venv\Scripts\activate
+pip install .
+
+# macOS / Linux
+source .venv/bin/activate
 pip install .
 ```
 
+---
+
 ## 配置
 
-默认配置文件路径为 **`~/.mybot/config.json`**（Windows 下为用户目录下的 `.mybot\config.json`）。若不存在，**首次启动会自动创建**目录与模板。
+| 项目 | 说明 |
+|------|------|
+| **配置文件** | 默认 **`~/.mybot/config.json`**（Windows：`%USERPROFILE%\.mybot\config.json`）。首次运行会创建目录与模板。也可用 **`mybot -c path/to/config.json`**。 |
+| **沙箱目录** | 默认 **`~/.mybot/workspace`**；`workdir` 留空即用默认，亦可填绝对路径或 `~/...`。 |
+| **必填** | `model_id`、`anthropic_api_key` |
+| **常用可选** | `anthropic_base_url`、`token_threshold`、`stream_output`、`log_level`、`log_file`、`transcript_dir` 等 |
 
-默认 **agent 沙箱目录**为 **`~/.mybot/workspace`**（对应 `config.json` 里 `workdir` 留空；亦可改为任意绝对路径或 `~/...`）。
+完整示例见仓库根目录 **[`config.example.json`](config.example.json)**。  
+**勿**将含真实密钥的 `config.json` 提交到版本库。
 
-编辑并至少填写：
+### 日志行为简述
 
-- `model_id`：模型 ID
-- `anthropic_api_key`：API Key
+- **控制台**：固定 **WARNING 及以上**（与 `log_level` 解耦，避免刷屏）。
+- **日志文件**（若启用）：**DEBUG 及以上** 落盘，便于排查。
+- `log_file` 为 **`null`**：仅控制台；为 **`""`**：默认 **`workdir/log/YYYY-MM-DD.log`**（按进程启动日期）。
 
-可选字段与默认值见仓库内 `config.example.json`。日志默认级别为 **INFO**；`log_file` 留空时写入 **`workdir/log/YYYY-MM-DD.log`**（按启动当天日期；跨天需重启进程才会换新文件）。`log_file` 填 **`null`** 则仅控制台。请勿将含真实密钥的 `config.json` 提交到 Git。
+---
 
-## 运行
+## 使用
 
 ```bash
-mybot
+mybot              # 进入交互 REPL（默认）
+mybot -h           # 帮助（同 --help）
+mybot -c ./cfg.json
+python -m mybot.cli
 ```
 
-或
+REPL 中：**`You ›`** 输入消息；**`q` / `exit` / `bye`** 或 **Ctrl+C** 退出。  
+**`stream_output: true`**（默认）时模型文本**边生成边输出**；为 **`false`** 时在回合结束后以 Rich 面板一次性展示。
 
-```bash
-python -m mybot
-```
+---
 
-REPL：在 `mybot >>` 处输入消息。输入 `q`、`exit`、空行或按 Ctrl+C 退出。
+## 工具一览
+
+| 工具 | 作用 |
+|------|------|
+| `bash` | 在 `workdir` 下执行 shell 命令 |
+| `read_file` | 读文件（可选 `limit` 行数） |
+| `write_file` | 写入或覆盖文件 |
+| `edit_file` | 精确字符串替换 |
+| `web_search` | DuckDuckGo 文本搜索（`ddgs`） |
+| `web_fetch` | 抓取 URL 正文为 Markdown |
+| `compact` | 请求宿主对历史做与 auto 相同流水线摘要 |
+
+路径类工具限制在 **`workdir`** 内解析，禁止用 `..` 越界。
+
+---
+
+## 上下文压缩（三层）
+
+1. **Micro** — 每次请求模型前：较早的 **`tool_result`** 可被替换为短占位符；保留最近 **`keep_recent`** 条等（见 `min_replace_len`）。
+2. **Auto** — 当官方 **`messages.count_tokens`** 得到的 **`input_tokens`** 大于 **`token_threshold`**：将完整会话写入 **`workdir` 下 `transcript_dir`（如 `.transcripts`）的 JSONL**；对**较早**消息做摘要（序列化长度受 **`summarize_max_chars`** 约束）；列表末尾 **`summarize_tail_messages`** 条 message 可保留原文接在后面。
+3. **Manual** — 模型调用 **`compact`** 工具时，宿主执行与 auto **相同的摘要与转录逻辑**。
+
+`token_threshold` 与 **`messages.stream` / `count_tokens`** 使用一致的 `model`、`system`、`messages`、`tools`，语义为**真实 input token**，非字符估算。
+
+---
 
 ## 项目结构
 
 ```text
-src/mybot/
-  config.py          # 读取 config.json
-  logging_setup.py   # 控制台 + 可选文件日志
-  llm/client.py      # Anthropic 客户端
-  compaction/        # count_input_tokens, micro_compact, auto_compact
-  tools/             # 路径、shell、文件系统、工具定义
-  agent.py           # 主循环
-  cli.py             # REPL 入口（控制台命令 `mybot`）
+mybot/
+├── config.example.json
+├── docs/
+│   └── DEVELOPMENT_NOTES.md
+├── pyproject.toml
+└── src/mybot/
+    ├── agent.py           # 主循环：stream、工具、压缩触发
+    ├── cli.py             # Typer + Rich 入口
+    ├── config.py          # 配置、system_prompt
+    ├── logging_setup.py
+    ├── llm/client.py      # Anthropic 客户端
+    ├── compaction/        # estimate, micro, auto
+    └── tools/             # shell, filesystem, web, definitions
 ```
 
-## 架构（单轮）
+---
+
+## 单轮请求流程（示意）
 
 ```mermaid
 flowchart TD
-  start[轮次开始] --> micro[micro_compact]
-  micro --> est{count_tokens 大于阈值}
+  start[本轮用户消息已入 history] --> micro[micro_compact]
+  micro --> est{count_tokens 大于 token_threshold}
   est -->|是| auto[auto_compact]
-  est -->|否| llm[LLM messages.create]
+  est -->|否| llm[messages.stream 与 text_stream 输出]
   auto --> llm
   llm --> stop{stop_reason 为 tool_use}
-  stop -->|否| endNode[返回 REPL]
-  stop -->|是| tools[执行工具 / compact 标志]
-  tools --> append[追加带 tool_result 块的 user 消息]
+  stop -->|否| endNode[回到 REPL]
+  stop -->|是| tools[执行工具 / 检测 compact]
+  tools --> append[追加 user tool_result]
   append --> manual{调用了 compact}
   manual -->|是| auto2[auto_compact]
   manual -->|否| start
   auto2 --> start
 ```
 
+---
 
+## 其他说明
 
-## 说明
+- **联网能力**依赖 **`ddgs`** 与目标站点可达性；部分网络环境下搜索/抓取可能失败或超时，属环境与引擎限制。
+- **系统时间**：`system_prompt` 内注入主机本地时间；CLI **每轮用户输入**前重建 system，避免长会话时间陈旧（见 **`docs/DEVELOPMENT_NOTES.md`**）。
+- **UTF-8**：推荐终端使用 UTF-8（如 Windows Terminal + 代码页 65001），以正确显示欢迎横幅与 Rich 符号。
 
-- **`token_threshold`** 对标 **`messages.count_tokens` 的 `input_tokens`**（与下一轮 `messages.create` 使用相同的 `model` / `system` / `messages` / `tools`）。每轮循环会多一次计数 API 调用。请按任务与模型上下文在 `config.json` 中调整。
-- 原始 s06 曾用字符粗估；默认 **5000** 现为真实 token 含义，若以前偏「晚触发」可酌情调大。
-- **tool_result** 块由本宿主生成：在助手 `tool_use` 之后，结果以 `user` 消息附加，其 `content` 为含 `type: tool_result` 的字典列表。
+---
 
 ## 许可
 
-与您所参照的教程仓库精神一致；若对外分发本项目，请自行添加 `LICENSE`。
+仓库若对外分发，请自行添加 **`LICENSE`** 文件并声明版权与条款。
