@@ -22,4 +22,4 @@ mybot = "mybot.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-mybot = ["bundled_skills/**/*"]
+mybot = ["bundled_skills/**/*", "templates/*.md"]

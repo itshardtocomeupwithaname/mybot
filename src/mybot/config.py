@@ -10,6 +10,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from mybot.skills_loader import build_skills_summary
+from mybot.steering_sync import read_steering_file
 
 CONFIG_FILENAME = "config.json"
 STATE_DIR_NAME = ".mybot"
@@ -255,6 +256,26 @@ def load_settings(config_path: Path | None = None) -> Settings:
     )
 
 
+def _steering_block(workdir: Path) -> str:
+    """SOUL + AGENTS + TOOLS from workdir (or package fallback)."""
+    chunks: list[str] = []
+    for name in ("SOUL.md", "AGENTS.md", "TOOLS.md"):
+        text = read_steering_file(workdir, name).strip()
+        if text:
+            chunks.append(text)
+    if not chunks:
+        return ""
+    return "# Steering\n\n" + "\n\n---\n\n".join(chunks)
+
+
+def _user_profile_block(workdir: Path) -> str:
+    """USER.md from workdir (or package fallback); omit if empty."""
+    text = read_steering_file(workdir, "USER.md").strip()
+    if not text:
+        return ""
+    return "# User profile\n\n" + text
+
+
 def system_prompt(settings: Settings) -> str:
     """Build system prompt: identity, runtime, workspace, platform policy, tools, guidelines."""
     workspace = str(settings.workdir.resolve())  # sandbox root
@@ -318,6 +339,13 @@ Path: `{workspace}`
         identity.strip(),
         platform_policy.strip(),
     ]
+    steering = _steering_block(settings.workdir)
+    if steering:
+        parts.append(steering)
+    user_profile = _user_profile_block(settings.workdir)
+    if user_profile:
+        parts.append(user_profile)
+
     skills_summary = build_skills_summary(settings.workdir)
     if skills_summary:
         parts.append(
@@ -328,5 +356,8 @@ Skills with available="false" need dependencies installed first - you can try in
 
 {skills_summary}"""
         )
-    log.info("skills:\n" + skills_summary)
+        log.info("skills:\n%s", skills_summary)
+    else:
+        log.debug("skills: (none)")
+    log.info("system_prompt: %s", parts)
     return "\n\n---\n\n".join(parts)

@@ -29,6 +29,7 @@ from mybot.config import (
 from mybot.llm.client import create_client
 from mybot.logging_setup import setup_logging
 from mybot.skills_loader import sync_bundled_into_workspace
+from mybot.steering_sync import sync_steering_templates
 from mybot.tools.definitions import build_tool_registry
 
 log = logging.getLogger(__name__)
@@ -200,6 +201,7 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
         raise typer.Exit(code=1) from e  # 退出
 
     settings.workdir.mkdir(parents=True, exist_ok=True)  # 工作目录创建（若不存在）
+    sync_steering_templates(settings.workdir)
     sync_bundled_into_workspace(settings.workdir)
     setup_logging(settings.log_level, log_file=settings.log_file)  # 日志初始化
     log.info("workdir=%s transcript_dir=%s", settings.workdir, settings.transcript_dir)  # 打印当前工作目录和对话记录目录
