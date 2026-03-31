@@ -312,7 +312,7 @@ def _interactive_session_choice(
         show_default=False,
     ).strip()
     if not choice:
-        # 回车直接取消
+        # 取消
         return None
     if choice.lower() == "new":
         # 选择新建会话
@@ -348,16 +348,20 @@ def _handle_slash_session(
 
     if sub.isdigit():
         # 如果参数是数字，则切换到对应序号的会话
-        return _apply_session_pick(manager, session, int(sub))
+        picked = _apply_session_pick(manager, session, int(sub))
+        # 即便序号无效，也视为已处理该命令，避免把 /session 当成普通消息发送
+        return picked if picked is not None else (session, session.messages)
     if sub.lower() == "new":
         # 如果参数为 new，则新建会话
         return _apply_new_session(manager, session)
     if sub == "" or sub.lower() == "list":
         # 如果没有参数或参数为 list，则进入交互式选择会话
-        return _interactive_session_choice(manager, session)
+        choice = _interactive_session_choice(manager, session)
+        # 交互里回车取消时，仍然算“已处理 /session”
+        return choice if choice is not None else (session, session.messages)
     # 输入内容无效时，打印用法提示
     console.print("[yellow]用法：[/][dim]/session[/] · [dim]/session list[/] · [dim]/session 3[/] · [dim]/session new[/]")
-    return None
+    return (session, session.messages)
 
 
 def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
