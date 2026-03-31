@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -11,12 +12,20 @@ from rich.align import Align
 from rich.console import Console, Group
 from rich.markdown import Markdown
 from rich.panel import Panel
-from rich.prompt import Prompt
+from rich.prompt import Confirm, Prompt
 from rich.rule import Rule
 from rich.text import Text
 
 from mybot.agent import agent_loop
-from mybot.config import ensure_config_file, load_settings, resolve_config_path, system_prompt
+from mybot.config import (
+    credentials_configured,
+    ensure_config_file,
+    load_and_sync_config_keys,
+    load_settings,
+    resolve_config_path,
+    save_config_dict,
+    system_prompt,
+)
 from mybot.llm.client import create_client
 from mybot.logging_setup import setup_logging
 from mybot.tools.definitions import build_tool_registry
@@ -43,8 +52,86 @@ app = typer.Typer(
 console = Console() # 控制台对象
 
 
+def _resolve_cfg_path(config: Optional[Path]) -> Path:
+    return config.resolve() if config is not None else resolve_config_path()
+
+
+def run_interactive_config(path: Path, *, reconfigure: bool) -> None:
+    """
+    Rich 向导：写入 model_id、anthropic_api_key、anthropic_base_url（可选）。
+    reconfigure=True（mybot init）时可在已有值基础上修改；密钥可选择保留。
+    """
+    data = load_and_sync_config_keys(path) # 加载并同步配置文件
+    cur_m = str(data.get("model_id") or "").strip() # 当前 model_id
+    cur_k = str(data.get("anthropic_api_key") or "").strip() # 当前 anthropic_api_key
+    cur_base_raw = data.get("anthropic_base_url") # 当前 anthropic_base_url
+    # 如果当前 anthropic_base_url 为空，则设置为空字符串
+    if cur_base_raw is None or (
+        isinstance(cur_base_raw, str) and not str(cur_base_raw).strip()
+    ):
+        cur_u = "" # 当前 anthropic_base_url 为空，则设置为空字符串
+    else:
+        cur_u = str(cur_base_raw).strip() # 当前 anthropic_base_url 不为空，则设置为当前 anthropic_base_url
+
+    # 打印配置文件路径
+    console.print(f"[bold]Configure mybot[/] — [dim]{path}[/]")
+
+    if not reconfigure:
+        console.print(
+            "[yellow]首次使用需要进行配置，请输入以下信息：[/]\n"
+        )
+
+    while True:
+        model_id = Prompt.ask(
+            "Anthropic model_id",
+            default=cur_m,
+        ).strip()
+        if model_id:
+            break
+        console.print("[yellow]model_id 不能为空。[/]")
+
+    # 如果需要重新配置，并且当前 anthropic_api_key 不为空，则提示是否更新 Anthropic API key
+    if reconfigure and cur_k:
+        if Confirm.ask("是否更新 Anthropic API key？", default=False):
+            while True:
+                api_key = Prompt.ask("anthropic_api_key", password=True).strip()
+                if api_key:
+                    break
+                console.print("[yellow]anthropic_api_key 不能为空。[/]")
+        else:
+            api_key = cur_k
+    else:
+        # 如果不需要重新配置，或者当前 anthropic_api_key 为空，则提示输入 Anthropic API key
+        while True:
+            api_key = Prompt.ask("anthropic_api_key", password=True).strip()
+            if api_key:
+                break
+            console.print("[yellow]anthropic_api_key 不能为空。[/]")
+
+    # 提示输入 anthropic_base_url
+    base_line = Prompt.ask("anthropic_base_url", default=cur_u).strip()
+    if not base_line or base_line == "-": # 如果 anthropic_base_url 为空，则设置为 None 
+        data["anthropic_base_url"] = None
+    else: # 如果 anthropic_base_url 不为空，则设置为 anthropic_base_url
+        data["anthropic_base_url"] = base_line
+
+    data["model_id"] = model_id
+    data["anthropic_api_key"] = api_key
+    save_config_dict(path, data)
+
+
 def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
     ensure_config_file(cfg_path)  # 确保配置文件存在（如不存在则复制示例文件）
+    if not credentials_configured(cfg_path): # 如果配置文件不存在，或者 model_id 和 api_key 为空，则提示用户配置
+        if not sys.stdin.isatty():
+            console.print(
+                "[yellow]尚未配置 model_id / anthropic_api_key。[/]\n"
+                f"配置文件：[cyan]{cfg_path.resolve()}[/]\n"
+                "请在交互式终端运行 [bold]mybot init[/]，或直接编辑上述文件后重试。\n"
+            )
+            raise typer.Exit(code=2)
+        # 运行交互式配置，reconfigure=False 表示不需要重新配置
+        run_interactive_config(cfg_path, reconfigure=False)
     try:
         settings = load_settings(cfg_path)  # 加载配置
     except RuntimeError as e:
@@ -142,6 +229,27 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
         console.print("\n")  # 轮次结束后换行
 
 
+@app.command("init")
+def init_command(
+    config: Optional[Path] = typer.Option(
+        None,
+        "--config",
+        "-c",
+        help="Path to config.json (default: ~/.mybot/config.json).",
+        exists=False,
+        file_okay=True,
+        dir_okay=False,
+        resolve_path=True,
+    ),
+) -> None:
+    """交互式写入 model_id、anthropic_api_key，以及可选的 anthropic_base_url。"""
+    cfg_path = _resolve_cfg_path(config)
+    ensure_config_file(cfg_path)
+    # 运行交互式配置，reconfigure=True 表示需要重新配置
+    run_interactive_config(cfg_path, reconfigure=True)
+    console.print(f"[green]已保存配置：[/][cyan]{cfg_path.resolve()}[/]\n")
+
+
 # 主入口：无子命令时也执行 callback（否则 Typer 会报 Missing command）
 @app.callback(invoke_without_command=True)
 def _cli(
@@ -164,7 +272,7 @@ def _cli(
         # 如果调用了子命令，则直接返回
         return
 
-    cfg_path = config.resolve() if config is not None else resolve_config_path()
+    cfg_path = _resolve_cfg_path(config)
     _run_repl(cfg_path)
     console.print("[dim]Goodbye.[/]\n")
 

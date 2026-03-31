@@ -74,6 +74,21 @@
 
 ---
 
+### 首次启动因默认空配置直接报错
+
+- **日期**：2026-03-31
+- **现象**：用户第一次运行 **`mybot`** 时，程序会生成 **`~/.mybot/config.json`**（或 `-c` 指定路径）模板，其中 **`model_id`、`anthropic_api_key`** 默认为空；紧接着 **`load_settings()`** 校验失败，终端出现 **`Config error: config.json 中的 model_id 不能为空`**（或 API key 为空），尚未进入 REPL。
+- **背景**：`ensure_config_file()` 只负责「有文件、键齐全」，必填项有意留空由用户填写；旧逻辑在生成文件后立刻加载并严格校验，未给首次使用留出交互录入步骤。
+- **原因**：首次启动路径上 **`load_settings` 与空默认值冲突**；非交互环境也无法在终端里提问。
+- **解决**（当前方案）：
+  1. **`credentials_configured()`**：在 [`config.py`](../src/mybot/config.py) 中与 `load_settings` 规则对齐，判断两项凭证是否已非空。
+  2. **`run_interactive_config()`**：在 [`cli.py`](../src/mybot/cli.py) 内用 **Rich `Prompt` / `Confirm`** 引导录入 **`model_id`、`anthropic_api_key`**，以及可选的 **`anthropic_base_url`**；写回由 **`save_config_dict()`** 统一持久化。
+  3. **默认 `mybot`**：若凭证未就绪且 **`stdin.isatty()`**，先跑向导再 `load_settings`；**非 TTY** 则打印配置路径并 **`typer.Exit(2)`**，提示使用 **`mybot init`** 或手动编辑。
+  4. **`mybot init`** 子命令：`reconfigure=True`，在磁盘上**已有 API key** 时可选择是否更新密钥，便于改模型或 base URL 而无需重复粘贴 key。
+- **相关文件**：[`src/mybot/cli.py`](../src/mybot/cli.py)、[`src/mybot/config.py`](../src/mybot/config.py)、[`README.md`](../README.md)（首次使用 / `mybot init` 说明）
+
+---
+
 ### 模板（复制后填写）
 
 - **日期**：

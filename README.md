@@ -6,57 +6,72 @@
 
 ## 特性概览
 
-| 模块 | 说明 |
-|------|------|
-| **Agent** | `messages.stream` 流式生成；`stop_reason == tool_use` 时执行工具并续写，直至普通文本结束。 |
-| **工具** | 在 `workdir` 沙箱内：`bash`、`read_file`、`write_file`、`edit_file`；联网：`web_search`（ddgs）、`web_fetch`；以及 `compact` 手动压缩。 |
-| **压缩** | **micro**：较早 `tool_result` 占位；**auto**：`input_tokens` 超阈值时摘要老历史并写入 transcript；**manual**：模型调用 `compact`。 |
-| **CLI** | Typer（`-h` / `--help`、`--config`）；Rich（横幅、`You ›` / `Assistant ›` 风格、非流式 Markdown 面板）。 |
-| **配置** | 默认 `~/.mybot/config.json`，缺失键自动补全；系统提示含主机本地时间与工作区说明（英文）。 |
+
+| 模块        | 说明                                                                                                               |
+| --------- | ---------------------------------------------------------------------------------------------------------------- |
+| **Agent** | `messages.stream` 流式生成；`stop_reason == tool_use` 时执行工具并续写，直至普通文本结束。                                              |
+| **工具**    | 在 `workdir` 沙箱内：`bash`、`read_file`、`write_file`、`edit_file`；联网：`web_search`（ddgs）、`web_fetch`；以及 `compact` 手动压缩。 |
+| **压缩**    | **micro**：较早 `tool_result` 占位；**auto**：`input_tokens` 超阈值时摘要老历史并写入 transcript；**manual**：模型调用 `compact`。         |
+| **CLI**   | Typer（`-h` / `--help`、`--config`）；Rich（横幅、`You ›` / `Assistant ›` 风格、非流式 Markdown 面板）。                           |
+| **配置**    | 默认 `~/.mybot/config.json`，缺失键自动补全；系统提示含主机本地时间与工作区说明（英文）。                                                         |
+
 
 ---
 
 ## 环境要求
 
-- Python **≥ 3.10**
-- 有效的 **Anthropic API**（或兼容 **`anthropic_base_url`** 的代理/自建兼容端）与 **`model_id`**
+- **Miniconda** 或 **Anaconda**（用于创建与切换 Python 环境）
+- Python **≥ 3.10**（示例命令使用 **3.11**）
+- 有效的 **Anthropic API**（或兼容 `**anthropic_base_url`** 的代理/自建兼容端）与 `**model_id**`
 
 ---
 
 ## 安装
 
+1. **创建并激活 Conda 环境**（将 `mybot` 换成你喜欢的环境名；`python=3.11` 可改为 `3.10`、`3.12` 等已安装的小版本）：
+
 ```bash
-cd mybot   # 已克隆或解压后的项目根目录
-python -m venv .venv
-
-# Windows
-.venv\Scripts\activate
-pip install .
-
-# macOS / Linux
-source .venv/bin/activate
-pip install .
+conda create -n mybot python=3.11 -y
+conda activate mybot
 ```
+
+1. **在项目根目录安装本包**（已克隆或解压后的 `mybot` 目录）：
+
+```bash
+cd mybot
+python -m pip install -U pip
+pip install -e .
+```
+
+说明：依赖来自 `pyproject.toml`，在已激活的 Conda 环境中用 **pip** 安装即可。若不再需要该环境，可执行 `conda remove -n mybot --all`。
 
 ---
 
 ## 配置
 
-| 项目 | 说明 |
-|------|------|
-| **配置文件** | 默认 **`~/.mybot/config.json`**（Windows：`%USERPROFILE%\.mybot\config.json`）。首次运行会创建目录与模板。也可用 **`mybot -c path/to/config.json`**。 |
-| **沙箱目录** | 默认 **`~/.mybot/workspace`**；`workdir` 留空即用默认，亦可填绝对路径或 `~/...`。 |
-| **必填** | `model_id`、`anthropic_api_key` |
-| **常用可选** | `anthropic_base_url`、`token_threshold`、`stream_output`、`log_level`、`log_file`、`transcript_dir` 等 |
 
-完整示例见仓库根目录 **[`config.example.json`](config.example.json)**。  
+| 项目       | 说明                                                                                                                             |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| **配置文件** | 默认 `**~/.mybot/config.json`**（Windows：`%USERPROFILE%\.mybot\config.json`）。首次运行会创建目录与模板。也可用 `**mybot -c path/to/config.json**`。 |
+| **沙箱目录** | 默认 `**~/.mybot/workspace`**；`workdir` 留空即用默认，亦可填绝对路径或 `~/...`。                                                                 |
+| **必填**   | `model_id`、`anthropic_api_key`                                                                                                 |
+| **常用可选** | `anthropic_base_url`、`token_threshold`、`stream_output`、`log_level`、`log_file`、`transcript_dir` 等                               |
+
+
+完整示例见仓库根目录 `**[config.example.json](config.example.json)`**。  
 **勿**将含真实密钥的 `config.json` 提交到版本库。
+
+### 首次使用
+
+- 首次运行 **`mybot`** 时，若 `model_id` / `anthropic_api_key` 仍为空，且当前为**交互式终端**，会提示在终端内录入（含可选的 **`anthropic_base_url`**）并写入配置文件；完成后直接进入 REPL。
+- 也可先执行 **`mybot init`**（或 **`mybot init -c path/to/config.json`**）完成同样配置；若已有 API key，可选择不更新密钥；向导中会询问兼容端/代理的 **API 基址**，留空表示官方 endpoint。
+- 在**非交互**环境（如管道、部分 CI）下未配置密钥时，进程会以**退出码 2** 退出，并打印配置文件路径；请先在本地执行 `mybot init`、或事先写好 `config.json`。
 
 ### 日志行为简述
 
 - **控制台**：固定 **WARNING 及以上**（与 `log_level` 解耦，避免刷屏）。
 - **日志文件**（若启用）：**DEBUG 及以上** 落盘，便于排查。
-- `log_file` 为 **`null`**：仅控制台；为 **`""`**：默认 **`workdir/log/YYYY-MM-DD.log`**（按进程启动日期）。
+- `log_file` 为 `**null`**：仅控制台；为 `**""**`：默认 `**workdir/log/YYYY-MM-DD.log**`（按进程启动日期）。
 
 ---
 
@@ -64,39 +79,42 @@ pip install .
 
 ```bash
 mybot              # 进入交互 REPL（默认）
+mybot init         # 交互式填写 model_id / API key / base_url（可选）
 mybot -h           # 帮助（同 --help）
 mybot -c ./cfg.json
 python -m mybot.cli
 ```
 
-REPL 中：**`You ›`** 输入消息；**`q` / `exit` / `bye`** 或 **Ctrl+C** 退出。  
-**`stream_output: true`**（默认）时模型文本**边生成边输出**；为 **`false`** 时在回合结束后以 Rich 面板一次性展示。
+REPL 中：`**You ›**` 输入消息；`**q` / `exit` / `bye**` 或 **Ctrl+C** 退出。  
+`**stream_output: true`**（默认）时模型文本**边生成边输出**；为 `**false`** 时在回合结束后以 Rich 面板一次性展示。
 
 ---
 
 ## 工具一览
 
-| 工具 | 作用 |
-|------|------|
-| `bash` | 在 `workdir` 下执行 shell 命令 |
-| `read_file` | 读文件（可选 `limit` 行数） |
-| `write_file` | 写入或覆盖文件 |
-| `edit_file` | 精确字符串替换 |
-| `web_search` | DuckDuckGo 文本搜索（`ddgs`） |
-| `web_fetch` | 抓取 URL 正文为 Markdown |
-| `compact` | 请求宿主对历史做与 auto 相同流水线摘要 |
 
-路径类工具限制在 **`workdir`** 内解析，禁止用 `..` 越界。
+| 工具           | 作用                       |
+| ------------ | ------------------------ |
+| `bash`       | 在 `workdir` 下执行 shell 命令 |
+| `read_file`  | 读文件（可选 `limit` 行数）       |
+| `write_file` | 写入或覆盖文件                  |
+| `edit_file`  | 精确字符串替换                  |
+| `web_search` | DuckDuckGo 文本搜索（`ddgs`）  |
+| `web_fetch`  | 抓取 URL 正文为 Markdown      |
+| `compact`    | 请求宿主对历史做与 auto 相同流水线摘要   |
+
+
+路径类工具限制在 `**workdir**` 内解析，禁止用 `..` 越界。
 
 ---
 
 ## 上下文压缩（三层）
 
-1. **Micro** — 每次请求模型前：较早的 **`tool_result`** 可被替换为短占位符；保留最近 **`keep_recent`** 条等（见 `min_replace_len`）。
-2. **Auto** — 当官方 **`messages.count_tokens`** 得到的 **`input_tokens`** 大于 **`token_threshold`**：将完整会话写入 **`workdir` 下 `transcript_dir`（如 `.transcripts`）的 JSONL**；对**较早**消息做摘要（序列化长度受 **`summarize_max_chars`** 约束）；列表末尾 **`summarize_tail_messages`** 条 message 可保留原文接在后面。
-3. **Manual** — 模型调用 **`compact`** 工具时，宿主执行与 auto **相同的摘要与转录逻辑**。
+1. **Micro** — 每次请求模型前：较早的 `**tool_result`** 可被替换为短占位符；保留最近 `**keep_recent**` 条等（见 `min_replace_len`）。
+2. **Auto** — 当官方 `**messages.count_tokens`** 得到的 `**input_tokens**` 大于 `**token_threshold**`：将完整会话写入 `**workdir` 下 `transcript_dir`（如 `.transcripts`）的 JSONL**；对**较早**消息做摘要（序列化长度受 `**summarize_max_chars`** 约束）；列表末尾 `**summarize_tail_messages**` 条 message 可保留原文接在后面。
+3. **Manual** — 模型调用 `**compact`** 工具时，宿主执行与 auto **相同的摘要与转录逻辑**。
 
-`token_threshold` 与 **`messages.stream` / `count_tokens`** 使用一致的 `model`、`system`、`messages`、`tools`，语义为**真实 input token**，非字符估算。
+`token_threshold` 与 `**messages.stream` / `count_tokens`** 使用一致的 `model`、`system`、`messages`、`tools`，语义为**真实 input token**，非字符估算。
 
 ---
 
@@ -139,16 +157,18 @@ flowchart TD
   auto2 --> start
 ```
 
+
+
 ---
 
 ## 其他说明
 
-- **联网能力**依赖 **`ddgs`** 与目标站点可达性；部分网络环境下搜索/抓取可能失败或超时，属环境与引擎限制。
-- **系统时间**：`system_prompt` 内注入主机本地时间；CLI **每轮用户输入**前重建 system，避免长会话时间陈旧（见 **`docs/DEVELOPMENT_NOTES.md`**）。
+- **联网能力**依赖 `**ddgs`** 与目标站点可达性；部分网络环境下搜索/抓取可能失败或超时，属环境与引擎限制。
+- **系统时间**：`system_prompt` 内注入主机本地时间；CLI **每轮用户输入**前重建 system，避免长会话时间陈旧（见 `**docs/DEVELOPMENT_NOTES.md`**）。
 - **UTF-8**：推荐终端使用 UTF-8（如 Windows Terminal + 代码页 65001），以正确显示欢迎横幅与 Rich 符号。
 
 ---
 
 ## 许可
 
-仓库若对外分发，请自行添加 **`LICENSE`** 文件并声明版权与条款。
+仓库若对外分发，请自行添加 `**LICENSE`** 文件并声明版权与条款。

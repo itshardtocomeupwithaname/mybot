@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import platform
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -13,6 +14,7 @@ STATE_DIR_NAME = ".mybot"
 DEFAULT_WORKDIR_BASENAME = "workspace"
 LOG_DIRNAME = "log"
 
+log = logging.getLogger(__name__)
 
 def state_dir() -> Path:
     """~/.mybot（绝对路径）。"""
@@ -108,6 +110,26 @@ def load_and_sync_config_keys(path: Path) -> dict:
         json.dump(merged, f, indent=2, ensure_ascii=False)
         f.write("\n")
     return merged
+
+
+def credentials_configured(path: Path) -> bool:
+    """model_id 与 anthropic_api_key 均已非空时返回 True（与 load_settings 校验一致）。"""
+    data = load_and_sync_config_keys(path)
+    model_id = str(data.get("model_id") or "").strip() # 获取 model_id
+    api_key = str(data.get("anthropic_api_key") or "").strip() # 获取 anthropic_api_key
+    
+    log.info(f"model_id: {model_id}, api_key: {api_key}")
+    return bool(model_id and api_key) # 如果 model_id 和 api_key 都不为空，则返回 True
+
+
+def save_config_dict(path: Path, data: dict) -> None:
+    """将完整配置字典写回 config.json（indent=2、UTF-8、末尾换行）。"""
+    if not isinstance(data, dict):
+        raise RuntimeError("config 根对象必须是 JSON 对象")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+        f.write("\n")
 
 
 @dataclass(frozen=True)
