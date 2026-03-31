@@ -1,5 +1,5 @@
 ---
-description: Create or update AgentSkills. Use when designing, structuring, or packaging skills with scripts, references, and assets.
+description: "Explain how to design and package agent skills (markdown, optional scripts, references). Use when the user or you are creating, refactoring, or reviewing SKILL.md and skill folder layout. Core: concise authoring rules, validation scripts, and mybot layout skills/<name>/SKILL.md under workdir."
 ---
 
 # Skill Creator

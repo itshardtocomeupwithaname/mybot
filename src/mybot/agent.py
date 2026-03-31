@@ -21,6 +21,57 @@ log = logging.getLogger(__name__)
 _ASSISTANT_LINE_PREFIX = "[bold bright_magenta]Assistant[/] [dim]›:[/] "
 
 
+def _consume_assistant_stream(
+    stream,
+    *,
+    stream_output: bool,
+    console: Console | None,
+    thinking_holder: list,
+):
+    """
+    单次 LLM 流（tool loop 里每进一次 ``messages.stream`` 调用一次）。
+
+    ``thinking_holder`` 为 ``[rich.Status | None]``：已由调用方 ``start()``，本函数读 ``text_stream``；
+    仅在**第一个有内容的块**（``text.strip()`` 非空）时 ``stop()`` 并置 ``holder[0]=None``；
+    各块照常打印。无此类块（如仅 tool_use）则在 finally 里停 spinner。返回 ``get_final_message()``。
+    """
+    try:
+        if stream_output:
+            prefix_sent = False
+            for text in stream.text_stream:
+                t = thinking_holder[0]
+                if t is not None and text.strip():
+                    t.stop()
+                    thinking_holder[0] = None
+                if console is not None:
+                    if not prefix_sent:
+                        console.print(
+                            _ASSISTANT_LINE_PREFIX,
+                            end="",
+                            highlight=False,
+                        )
+                        sys.stdout.flush()
+                        prefix_sent = True
+                    console.print(
+                        text, end="", highlight=False, soft_wrap=True
+                    )
+                    sys.stdout.flush()
+                else:
+                    if not prefix_sent:
+                        print("Assistant ›: ", end="", flush=True)
+                        prefix_sent = True
+                    print(text, end="", flush=True)
+        else:
+            for _ in stream.text_stream:
+                pass
+        return stream.get_final_message()
+    finally:
+        t = thinking_holder[0]
+        if t is not None:
+            t.stop()
+            thinking_holder[0] = None
+
+
 def agent_loop(
     messages: list,
     *,
@@ -31,6 +82,7 @@ def agent_loop(
     tools: list,
     console: Console | None = None,
 ) -> None:
+    # 外层一轮 = 可能多段：每段先 spinner（含建连），再 API stream（收流 → 首段可见文字停 spinner → 打印）；tool 则追加 tool_result 后再进下一段
     while True:
         # 微压缩消息队列，仅保留最近若干条tool_result，较旧的且长度大于min_replace_len的进行替换为占位符
         micro_compact(
@@ -65,42 +117,33 @@ def agent_loop(
                 tail_messages=settings.summarize_tail_messages,
             )
 
-        # 向大模型发送消息，含工具调用能力（流式与非流式共用 stream API，便于拿到同一 Message 形状）
-        with client.messages.stream(
-            model=settings.model_id,
-            system=system,
-            messages=messages,
-            tools=tools,
-            max_tokens=8000,
-        ) as stream:
-            if settings.stream_output:
-                prefix_sent = False
-                for text in stream.text_stream:
-                    # 判断 console 是否为 None 是为了兼容 CLI 场景下富文本（Rich）渲染与非 Rich（如测试或无控制台时）打印。
-                    # 如果有 console，则用 Rich 的 print 提供更好格式；否则 fallback 到普通 print。
-                    if console is not None:
-                        if not prefix_sent:
-                            # 第一次打印prefix
-                            console.print(
-                                _ASSISTANT_LINE_PREFIX,
-                                end="",
-                                highlight=False,
-                            )
-                            sys.stdout.flush()
-                            prefix_sent = True # 标记为已打印
-                        # 打印文本
-                        # 是流式的：每次收到一段text就立刻输出，不等待全部输出完毕
-                        console.print(text, end="", highlight=False, soft_wrap=True)
-                        # 刷新缓冲区
-                        sys.stdout.flush()
-                    else:
-                        # 没有 console 时 fallback 到普通 print
-                        if not prefix_sent:
-                            # 第一次打印prefix
-                            print("Assistant ›: ", end="", flush=True)
-                            prefix_sent = True # 标记为已打印
-                        print(text, end="", flush=True)
-            response = stream.get_final_message()
+        # 每轮 tool loop：先 spinner（含连到 API 前），再 messages.stream → 首段可见文字停 spinner
+        thinking_holder: list = [None]
+        if console is not None:
+            thinking_holder[0] = console.status(
+                "[dim]mybot is thinking...[/dim]",
+                spinner="dots",
+            )
+            thinking_holder[0].start()
+        try:
+            with client.messages.stream(
+                model=settings.model_id,
+                system=system,
+                messages=messages,
+                tools=tools,
+                max_tokens=8000,
+            ) as stream:
+                response = _consume_assistant_stream(
+                    stream,
+                    stream_output=settings.stream_output,
+                    console=console,
+                    thinking_holder=thinking_holder,
+                )
+        finally:
+            t = thinking_holder[0]
+            if t is not None:
+                t.stop()
+                thinking_holder[0] = None
         # 将LLM的回复追加到消息历史，目前role为assistant
         messages.append({"role": "assistant", "content": response.content})
 

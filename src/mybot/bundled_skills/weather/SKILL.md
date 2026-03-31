@@ -1,5 +1,5 @@
 ---
-description: Get current weather and forecasts (no API key required).
+description: "Fetch weather and short/long forecasts for a city or coordinates via CLI (wttr.in and Open-Meteo). Use when the user asks about current conditions, temperature, forecast, or weather for a place. Core: curl one-liners, no API keys."
 homepage: https://wttr.in/:help
 requires_bins: curl
 ---

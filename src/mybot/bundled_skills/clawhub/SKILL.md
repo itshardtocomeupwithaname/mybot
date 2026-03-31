@@ -1,5 +1,5 @@
 ---
-description: Search and install agent skills from ClawHub, the public skill registry.
+description: "Search, install, list, and update third-party skills from the ClawHub registry into the sandbox. Use when the user wants to find/install/update skills, or explore what is available on ClawHub. Core: npx clawhub with --workdir set to the mybot workdir."
 homepage: https://clawhub.ai
 requires_bins: npx
 ---
