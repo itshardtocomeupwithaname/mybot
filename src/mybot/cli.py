@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import sys
+import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -14,6 +16,7 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.prompt import Confirm, Prompt
 from rich.rule import Rule
+from rich.table import Table
 from rich.text import Text
 
 from mybot.agent import agent_loop
@@ -30,6 +33,12 @@ from mybot.llm.client import create_client
 from mybot.logging_setup import setup_logging
 from mybot.skills_loader import sync_bundled_into_workspace
 from mybot.steering_sync import sync_steering_templates
+from mybot.session import (
+    DEFAULT_SESSION_TITLE,
+    Session,
+    SessionManager,
+    clip_session_title,
+)
 from mybot.tools.definitions import build_tool_registry
 
 log = logging.getLogger(__name__)
@@ -55,22 +64,31 @@ console = Console() # 控制台对象
 
 
 def _resolve_cfg_path(config: Optional[Path]) -> Path:
+    """
+    解析配置文件路径。
+    如果传入 config（Path 对象）不为 None，则返回其绝对路径；
+    否则调用 resolve_config_path() 获取默认配置路径。
+    """
     return config.resolve() if config is not None else resolve_config_path()
 
 
 def _config_wizard_intro(path: Path, *, reconfigure: bool) -> None:
-    path_s = str(path.resolve())
+    # 展示配置向导的介绍界面
+    path_s = str(path.resolve())  # 获取配置文件的绝对路径字符串
+    # 根据是否为重新配置，设置提示内容
     hint = (
         "[dim]可更新模型 ID、API 基址；若已保存 API 密钥，可选择是否保留。[/]"
         if reconfigure
         else "[yellow]首次使用[/][dim] · 请补全必填项；可选项可直接回车。[/]"
     )
+    # 构建界面主体内容（文件路径+提示）
     body = Group(
         Text.from_markup(f"[dim]配置文件[/] [cyan]{path_s}[/]"),
         Text(""),
         Text.from_markup(hint),
     )
-    console.print()
+    console.print()  # 输出一个空行
+    # 打印包含介绍信息的面板，带有标题和副标题
     console.print(
         Panel.fit(
             body,
@@ -80,7 +98,7 @@ def _config_wizard_intro(path: Path, *, reconfigure: bool) -> None:
             padding=(1, 2),
         )
     )
-    console.print()
+    console.print()  # 再输出一个空行
 
 
 def _config_step_rule(step: int, total: int, title_zh: str) -> None:
@@ -92,7 +110,7 @@ def _config_step_rule(step: int, total: int, title_zh: str) -> None:
     )
 
 
-_CFG_STEPS = 3
+_CFG_STEPS = 3 # 配置步骤总数
 
 
 def run_interactive_config(path: Path, *, reconfigure: bool) -> None:
@@ -173,6 +191,175 @@ def run_interactive_config(path: Path, *, reconfigure: bool) -> None:
     save_config_dict(path, data)
 
 
+def _session_ts(ts: float) -> str:
+    """
+    将时间戳转换为格式化字符串。
+    参数:
+        ts: 时间戳
+    返回:
+        格式化后的时间字符串
+    """
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+
+
+def _print_session_table(infos: list, current_key: str) -> None:
+    """
+    打印会话表格，标出当前活跃会话。
+    参数:
+        infos: 会话信息列表，每项包含 key、title、on_disk、message_count、updated_at 等字段
+        current_key: 当前激活的会话 key
+    """
+    table = Table(title="会话", show_header=True, header_style="bold dim")
+    table.add_column("#", justify="right", style="dim")  # 序号列，右对齐，浅色
+    table.add_column("", width=2)  # 当前活跃会话标记列，宽度为2
+    table.add_column("title", overflow="ellipsis", max_width=36)  # 会话标题，超过截断
+    table.add_column("chat_id", overflow="ellipsis", max_width=36, style="dim")  # 会话ID，超过截断，浅色
+    table.add_column("msg", justify="right")  # 消息数，右对齐
+    table.add_column("updated", style="dim")  # 更新时间，浅色
+
+    for i, info in enumerate(infos, start=1):
+        mark = "*" if info.key == current_key else ""  # 当前会话用*标记
+        key_cell = (
+            f"{info.key} [dim](未落盘)[/]" if not info.on_disk else info.key  # 未保存到磁盘的附加说明
+        )
+        table.add_row(
+            str(i),  # 序号
+            mark,  # 标记（*为当前会话）
+            Text.from_markup(info.title),  # 会话标题
+            Text.from_markup(key_cell),  # chat_id及未落盘提示
+            str(info.message_count),  # 消息条数
+            _session_ts(info.updated_at),  # 最后更新时间（格式化字符串）
+        )
+    console.print(table)  # 打印表格到控制台
+
+
+def _apply_new_session(manager: SessionManager, session: Session) -> tuple[Session, list]:
+    """
+    应用新建会话。
+    参数:
+        manager: 会话管理器
+        session: 当前会话
+    返回:
+        新会话和其消息列表
+    """
+    # 保存当前会话
+    manager.save(session)
+    # 生成新的会话 key（使用 uuid4 十六进制形式）
+    new_key = uuid.uuid4().hex
+    # 创建新会话对象
+    new_sess = manager.get_or_create(new_key)
+    # 控制台打印新会话信息
+    console.print(
+        f"[green]新会话[/] [bold]{new_sess.title}[/] [dim]·[/] [cyan]{new_key}[/]"
+    )
+    # 记录日志
+    log.info("new session chat_id=%s", new_key)
+    # 返回新会话和其消息列表
+    return new_sess, new_sess.messages
+
+
+def _apply_session_pick(
+    manager: SessionManager,
+    session: Session,
+    n: int, # 会话序号
+) -> tuple[Session, list] | None:
+    """
+    应用选择会话。
+    参数:
+        manager: 会话管理器
+        session: 当前会话
+        n: 会话序号
+    返回:
+        选择会话和其消息列表，如果序号超出范围则返回 None
+    """
+    # 合并磁盘上的所有会话（list_sessions_on_disk），如果当前会话不存在于磁盘，则将其 SessionInfo 加入
+    infos = manager.merge_list_with_current(session)
+    if n < 1 or n > len(infos):
+        console.print(f"[yellow]序号超出范围：1–{len(infos)}[/]")
+        return None
+    target = infos[n - 1]
+    # 如果选择会话与当前会话相同，则返回 None
+    if target.key == session.key:
+        console.print("[dim]已在该会话。[/]")
+        return None
+    # 保存当前会话
+    manager.save(session)
+    # 加载选择会话
+    new_sess = manager.load_fresh(target.key)
+    console.print(
+        f"[green]已切换会话[/] [bold]{new_sess.title}[/] [dim]·[/] [cyan]{new_sess.key}[/]"
+    )
+    log.info("switched session chat_id=%s", new_sess.key)
+    return new_sess, new_sess.messages
+
+
+def _interactive_session_choice(
+    manager: SessionManager,
+    session: Session,
+) -> tuple[Session, list] | None:
+    # 合并磁盘上的所有会话信息（如果当前会话不存在于磁盘，则将其添加），按更新时间降序排列
+    infos = manager.merge_list_with_current(session)
+    if not infos:
+        # 没有会话记录时给出提示
+        console.print("[dim]暂无会话记录。[/]")
+        return None
+    # 打印所有会话的表格信息，并高亮当前会话
+    _print_session_table(infos, session.key)
+    # 提示用户输入：序号切换会话，输入 new 新建会话，回车取消
+    choice = Prompt.ask(
+        "[dim]序号=切换 · new=新建 · 回车=取消[/]",
+        default="",
+        show_default=False,
+    ).strip()
+    if not choice:
+        # 回车直接取消
+        return None
+    if choice.lower() == "new":
+        # 选择新建会话
+        return _apply_new_session(manager, session)
+    if choice.isdigit():
+        # 输入为数字则切换到对应序号会话
+        return _apply_session_pick(manager, session, int(choice))
+    # 输入内容无效时提示
+    console.print("[yellow]无效输入。[/]")
+    return None
+
+
+def _handle_slash_session(
+    query: str,
+    manager: SessionManager,
+    session: Session,
+) -> tuple[Session, list] | None:
+    """
+    处理 /session 指令。
+    参数:
+        query: 用户输入的指令
+        manager: 会话管理器
+        session: 当前会话
+    返回:
+        切换后的会话和其消息列表，如果指令无效则返回 None
+    """
+    raw = query.strip()  # 去除输入前后的空白字符
+    if not raw.lower().startswith("/session"):
+        # 如果不是 /session 指令，则返回 None
+        return None
+    parts = raw.split(maxsplit=1)  # 按空格分割，只分成两部分
+    sub = parts[1].strip() if len(parts) > 1 else ""  # 获取指令参数部分，并去除空白
+
+    if sub.isdigit():
+        # 如果参数是数字，则切换到对应序号的会话
+        return _apply_session_pick(manager, session, int(sub))
+    if sub.lower() == "new":
+        # 如果参数为 new，则新建会话
+        return _apply_new_session(manager, session)
+    if sub == "" or sub.lower() == "list":
+        # 如果没有参数或参数为 list，则进入交互式选择会话
+        return _interactive_session_choice(manager, session)
+    # 输入内容无效时，打印用法提示
+    console.print("[yellow]用法：[/][dim]/session[/] · [dim]/session list[/] · [dim]/session 3[/] · [dim]/session new[/]")
+    return None
+
+
 def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
     ensure_config_file(cfg_path)  # 确保配置文件存在（如不存在则复制示例文件）
     if not credentials_configured(cfg_path): # 如果配置文件不存在，或者 model_id 和 api_key 为空，则提示用户配置
@@ -204,11 +391,16 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
     sync_steering_templates(settings.workdir)
     sync_bundled_into_workspace(settings.workdir)
     setup_logging(settings.log_level, log_file=settings.log_file)  # 日志初始化
-    log.info("workdir=%s transcript_dir=%s", settings.workdir, settings.transcript_dir)  # 打印当前工作目录和对话记录目录
+    log.info("workdir=%s", settings.workdir)
 
     client = create_client(settings)  # 创建 LLM 客户端（如Anthropic）
     handlers, tools = build_tool_registry(settings)  # 构造工具注册表和工具描述列表
-    history: list = []  # 消息历史
+
+    manager = SessionManager(settings.workdir)
+    chat_id = uuid.uuid4().hex
+    session = manager.get_or_create(chat_id)
+    history: list = session.messages  # 与 session.messages 同一列表引用
+    log.info("session chat_id=%s", session.key)
 
     # 构造会话面板副标题
     subtitle = Text.assemble(
@@ -218,6 +410,9 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
         ("stream_output: ", "dim"),
         (str(settings.stream_output), "yellow"),
         "\n\n",
+        ("Sessions: ", "dim"),
+        ("/session", "bold"),
+        (" 列出或切换 · ", "dim"),
         ("Exit: ", "dim"),
         ("q", "bold"),
         (" · ", "dim"),
@@ -243,54 +438,68 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
         )
     )
     console.print(Rule(style="dim"))  # 分隔线
+    console.print(
+        f"[dim]当前[/] [bold]{session.title}[/] [dim]· chat_id[/] [cyan]{session.key}[/] [dim]·[/] [bold]/session[/] [dim]管理会话[/]\n"
+    )
 
     # 主 REPL 循环
-    while True:
-        try:
-            # 提示用户输入
-            query = Prompt.ask(
-                "[bold bright_cyan]You[/] [dim]›[/]",
-                default="",
-                show_default=False,
+    try:
+        while True:
+            try:
+                query = Prompt.ask(
+                    "[bold bright_cyan]You[/] [dim]›[/]",
+                    default="",
+                    show_default=False,
+                )
+            except (EOFError, KeyboardInterrupt):
+                break
+
+            if query.strip().lower() in ("q", "exit", "bye"):
+                break
+            if not query.strip():
+                console.print("[dim]Please enter a message.[/]\n")
+                continue
+
+            # 处理 /session 指令
+            switched = _handle_slash_session(query, manager, session)
+            # 如果切换会话成功，则更新会话和历史记录
+            if switched is not None:
+                session, history = switched
+                continue
+
+            system = system_prompt(settings)
+            history.append({"role": "user", "content": query})
+            if len(history) == 1 and session.title == DEFAULT_SESSION_TITLE:
+                session.title = clip_session_title(query)
+
+            agent_loop(
+                session,
+                settings=settings,
+                client=client,
+                system=system,
+                tool_handlers=handlers,
+                tools=tools,
+                console=console,
             )
-        except (EOFError, KeyboardInterrupt):
-            break  # 用户输入 Ctrl+C 或 Ctrl+D 直接退出
 
-        if query.strip().lower() in ("q", "exit", "bye"):  # 常见退出命令：q、exit、bye
-            break
-        if not query.strip():  # 空输入提示
-            console.print("[dim]Please enter a message.[/]\n")
-            continue
+            manager.save(session)
 
-        system = system_prompt(settings)  # 每轮获取包含当前时间的 system prompt
-        history.append({"role": "user", "content": query})  # 追加用户消息到历史
-
-        # 调用核心 agent 循环（带历史+工具等信息），自动处理压缩/工具调用/回复追加
-        agent_loop(
-            history,
-            settings=settings,
-            client=client,
-            system=system,
-            tool_handlers=handlers,
-            tools=tools,
-            console=console,
-        )
-
-        # 非流式输出时，渲染返回内容
-        response_content = history[-1]["content"]
-        if not settings.stream_output and isinstance(response_content, list):
-            for block in response_content:
-                if hasattr(block, "text"):
-                    console.print()
-                    console.print(
-                        Panel(
-                            Markdown(block.text),
-                            title="[bold bright_magenta]Assistant[/] [dim]›[/]",
-                            border_style="blue",
-                            padding=(0, 1),
+            response_content = history[-1]["content"]
+            if not settings.stream_output and isinstance(response_content, list):
+                for block in response_content:
+                    if hasattr(block, "text"):
+                        console.print()
+                        console.print(
+                            Panel(
+                                Markdown(block.text),
+                                title="[bold bright_magenta]Assistant[/] [dim]›[/]",
+                                border_style="blue",
+                                padding=(0, 1),
+                            )
                         )
-                    )
-        console.print("\n")  # 轮次结束后换行
+            console.print("\n")
+    finally:
+        manager.save(session)
 
 
 @app.command("init")

@@ -49,9 +49,11 @@ def default_config_data() -> dict:
         token_threshold: 可选，官方 count_tokens 的 input_tokens 超此值时自动 compact（默认 5000）
         keep_recent: 可选，保留最近N条tool_result正文，较旧的替换为占位符
         min_replace_len: 可选，仅替换tool_result正文中超过该长度的字符串
-        transcript_dir: 可选，历史转录文件夹名（默认为.transcripts）
         summarize_max_chars: 可选，仅摘要「老历史」时序列化后截断长度（字符）；后缀截断
-        summarize_tail_messages: auto_compact 时保留列表末尾几条 message 原文（不参与摘要）
+        summarize_tail_messages: history 整合时保留会话末尾几条 message 原文（不参与摘要）
+        consolidated_prefix_max_chars: rolling consolidated_prefix 最大字符数（超出则从头部截断）
+        consolidate_min_tail_messages: 自适应整合时 tail 条数 k 的下限（减半不低于此）
+        consolidate_max_rounds: 超阈整合最大步数（含仅减半不调 API），防死循环
         log_level: 可选，日志级别（默认 INFO）
         log_file: 可选，日志文件路径；空字符串则 workdir/log/YYYY-MM-DD.log；JSON null 表示不写文件
     """
@@ -63,9 +65,11 @@ def default_config_data() -> dict:
         "token_threshold": 5000,  # 官方 input_tokens 阈值
         "keep_recent": 3,  # 保留最近N条tool_result
         "min_replace_len": 100,  # 最小替换长度
-        "transcript_dir": ".transcripts",  # 转录文件夹
         "summarize_max_chars": 50000,  # 老历史摘要输入最大字符数
         "summarize_tail_messages": 6,  # 保留最近几条 message 原文
+        "consolidated_prefix_max_chars": 80000,  # API 用摘要前缀长度上限
+        "consolidate_min_tail_messages": 1,  # 自适应 k 下限
+        "consolidate_max_rounds": 32,  # 超阈整合最大步数
         "log_level": "INFO",  # 日志级别
         "log_file": "",  # 空则 workdir/log/日期.log；null 表示仅控制台
         "stream_output": True,  # REPL 是否流式打印模型文本（false 则结束后整段打印）
@@ -144,9 +148,11 @@ class Settings:
     token_threshold: int
     keep_recent: int
     min_replace_len: int
-    transcript_dir: Path
     summarize_max_chars: int
     summarize_tail_messages: int
+    consolidated_prefix_max_chars: int
+    consolidate_min_tail_messages: int
+    consolidate_max_rounds: int
     log_level: str
     log_file: Path | None
     stream_output: bool
@@ -198,18 +204,13 @@ def load_settings(config_path: Path | None = None) -> Settings:
     min_replace_len = int(data["min_replace_len"])
     summarize_max_chars = int(data["summarize_max_chars"])
     summarize_tail_messages = max(0, int(data["summarize_tail_messages"]))
-
-    # 处理 transcript_dir，默认为 .transcripts
-    transcript_dir_raw = data.get("transcript_dir")
-    # 如果 transcript_dir_raw 为空或者为空字符串，则 transcript_name 为 .transcripts
-    if transcript_dir_raw is None or (isinstance(transcript_dir_raw, str) and not transcript_dir_raw.strip()):
-        transcript_name = ".transcripts"
-    else:
-        transcript_name = str(transcript_dir_raw).strip()
-    transcript_dir = (workdir / transcript_name).resolve()
-    # transcript_dir 必须位于 workdir 下
-    if not transcript_dir.is_relative_to(workdir):
-        raise RuntimeError("transcript_dir 必须位于 workdir 目录内")
+    consolidated_prefix_max_chars = max(
+        4096, int(data.get("consolidated_prefix_max_chars", 80000))
+    )
+    consolidate_min_tail_messages = max(
+        1, int(data.get("consolidate_min_tail_messages", 1))
+    )
+    consolidate_max_rounds = max(1, int(data.get("consolidate_max_rounds", 32)))
 
     # 读取日志级别，默认为 INFO
     log_level_raw = data.get("log_level")
@@ -247,9 +248,11 @@ def load_settings(config_path: Path | None = None) -> Settings:
         token_threshold=token_threshold,
         keep_recent=keep_recent,
         min_replace_len=min_replace_len,
-        transcript_dir=transcript_dir,
         summarize_max_chars=summarize_max_chars,
         summarize_tail_messages=summarize_tail_messages,
+        consolidated_prefix_max_chars=consolidated_prefix_max_chars,
+        consolidate_min_tail_messages=consolidate_min_tail_messages,
+        consolidate_max_rounds=consolidate_max_rounds,
         log_level=log_level,
         log_file=log_file_path,
         stream_output=stream_output,
@@ -257,29 +260,47 @@ def load_settings(config_path: Path | None = None) -> Settings:
 
 
 def _steering_block(workdir: Path) -> str:
-    """SOUL + AGENTS + TOOLS from workdir (or package fallback)."""
+    """
+    SOUL + AGENTS + TOOLS from workdir (or package fallback).
+
+    用于依次读取 workdir 下的 SOUL.md、AGENTS.md、TOOLS.md 文件（如果不存在则使用包内默认文件），
+    拼接为头部为 "# Steering" 的 markdown 块，中间以分隔线 --- 分隔。
+    如果均为空，则返回空字符串。
+    """
     chunks: list[str] = []
     for name in ("SOUL.md", "AGENTS.md", "TOOLS.md"):
+        # 读取 steering 文件内容并去除前后空白
         text = read_steering_file(workdir, name).strip()
         if text:
+            # 非空内容则添加到 chunks
             chunks.append(text)
     if not chunks:
-        return ""
+        return ""  # 如果全部为空，直接返回空字符串
+    # 多个内容用 "---" 分隔并加上 "# Steering" 头
     return "# Steering\n\n" + "\n\n---\n\n".join(chunks)
 
 
 def _user_profile_block(workdir: Path) -> str:
-    """USER.md from workdir (or package fallback); omit if empty."""
-    text = read_steering_file(workdir, "USER.md").strip()
+    """
+    从 workdir 读取 USER.md（如不存在则使用包内默认文件），如果内容为空则省略。
+    """
+    text = read_steering_file(workdir, "USER.md").strip()  # 读取 USER.md 并去除前后空白
     if not text:
-        return ""
-    return "# User profile\n\n" + text
+        return ""  # 如果内容为空，直接返回空字符串（省略该块）
+    return "# User profile\n\n" + text  # 返回带有标题的用户信息块
 
 
 def system_prompt(settings: Settings) -> str:
-    """Build system prompt: identity, runtime, workspace, platform policy, tools, guidelines."""
+    """
+    构建系统提示词：身份、运行时、工作区、平台策略、工具、指南。
+    
+    参数:
+        settings: 设置对象
+    返回:
+        系统提示词字符串
+    """
     workspace = str(settings.workdir.resolve())  # sandbox root
-    transcript_dir = str(settings.transcript_dir.resolve())  # transcript folder
+    history_dir = str((settings.workdir / "history").resolve())
     sys_name = platform.system()
     machine = platform.machine()
     py_ver = platform.python_version()
@@ -312,7 +333,7 @@ You are **mybot**, a coding and automation assistant operating inside a local wo
 Path: `{workspace}`
 - Relative paths for **read_file**, **write_file**, and **edit_file** resolve under this directory; path traversal (e.g. `..`) is rejected by the host.
 - **bash** runs with this directory as its current working directory (cwd).
-- When conversations are compacted, full history may be written as JSONL under transcripts (e.g. `{transcript_dir}`); follow-up user messages may reference those paths.
+- Long-term consolidated summaries are appended under `{history_dir}` (per-session ``*.md``). The active thread remains in session storage; the model receives a rolling summary prefix plus the recent verbatim tail.
 
 ## Tools
 | Tool | Role |

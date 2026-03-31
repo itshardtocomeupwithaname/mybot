@@ -11,7 +11,7 @@
 | --------- | ---------------------------------------------------------------------------------------------------------------- |
 | **Agent** | `messages.stream` 流式生成；`stop_reason == tool_use` 时执行工具并续写，直至普通文本结束。                                              |
 | **工具**    | 在 `workdir` 沙箱内：`bash`、`read_file`、`write_file`、`edit_file`；联网：`web_search`（ddgs）、`web_fetch`；以及 `compact` 手动压缩。 |
-| **压缩**    | **micro**：较早 `tool_result` 占位；**auto**：`input_tokens` 超阈值时摘要老历史并写入 transcript；**manual**：模型调用 `compact`。         |
+| **压缩**    | **micro**：较早 `tool_result` 占位；**auto**：`input_tokens` 超阈值时摘要老历史并追加到 `workdir/history/*.md`；**manual**：模型调用 `compact`。         |
 | **CLI**   | Typer（`-h` / `--help`、`--config`）；Rich（横幅、`You ›` / `Assistant ›` 风格、非流式 Markdown 面板）。                           |
 | **配置**    | 默认 `~/.mybot/config.json`，缺失键自动补全；系统提示含主机本地时间与工作区说明（英文）。                                                         |
 | **Skills** | 工作区 `workdir/skills/<name>/SKILL.md` 与包内置 `bundled_skills`；系统提示中以 XML 列出，模型用 **`read_file`** 读取全文。 |
@@ -56,7 +56,7 @@ pip install -e .
 | **配置文件** | 默认 `**~/.mybot/config.json`**（Windows：`%USERPROFILE%\.mybot\config.json`）。首次运行会创建目录与模板。也可用 `**mybot -c path/to/config.json**`。 |
 | **沙箱目录** | 默认 `**~/.mybot/workspace`**；`workdir` 留空即用默认，亦可填绝对路径或 `~/...`。                                                                 |
 | **必填**   | `model_id`、`anthropic_api_key`                                                                                                 |
-| **常用可选** | `anthropic_base_url`、`token_threshold`、`stream_output`、`log_level`、`log_file`、`transcript_dir` 等                               |
+| **常用可选** | `anthropic_base_url`、`token_threshold`、`summarize_tail_messages`、`consolidate_min_tail_messages`、`consolidate_max_rounds`、`consolidated_prefix_max_chars`、`stream_output`、`log_level`、`log_file` 等                               |
 
 
 完整示例见仓库根目录 `**[config.example.json](config.example.json)`**。  
@@ -118,8 +118,8 @@ REPL 中：`**You ›**` 输入消息；`**q` / `exit` / `bye**` 或 **Ctrl+C** 
 ## 上下文压缩（三层）
 
 1. **Micro** — 每次请求模型前：较早的 `**tool_result`** 可被替换为短占位符；保留最近 `**keep_recent**` 条等（见 `min_replace_len`）。
-2. **Auto** — 当官方 `**messages.count_tokens`** 得到的 `**input_tokens**` 大于 `**token_threshold**`：将完整会话写入 `**workdir` 下 `transcript_dir`（如 `.transcripts`）的 JSONL**；对**较早**消息做摘要（序列化长度受 `**summarize_max_chars`** 约束）；列表末尾 `**summarize_tail_messages**` 条 message 可保留原文接在后面。
-3. **Manual** — 模型调用 `**compact`** 工具时，宿主执行与 auto **相同的摘要与转录逻辑**。
+2. **Auto** — 当官方 `**messages.count_tokens`** 大于 `**token_threshold**`：会话全文仍保留在 session 存储中；先以 **`summarize_tail_messages`** 为「保留原文 tail」条数 **k** 做一轮整合；若仍超阈则对 **k** 做减半（不低于 **`consolidate_min_tail_messages`**），重复直至低于阈值或达到 **`consolidate_max_rounds`**。摘要追加到 `**workdir/history/<session>.md**`，前移 `**last_consolidated**`，前缀受 `**consolidated_prefix_max_chars**` / **`summarize_max_chars**` 约束。
+3. **Manual** — 模型调用 `**compact`** 工具时，宿主执行与 auto **相同的 HISTORY 整合逻辑**。
 
 `token_threshold` 与 `**messages.stream` / `count_tokens`** 使用一致的 `model`、`system`、`messages`、`tools`，语义为**真实 input token**，非字符估算。
 

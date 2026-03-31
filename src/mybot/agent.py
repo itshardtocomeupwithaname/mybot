@@ -5,20 +5,171 @@ from __future__ import annotations
 
 import logging
 import sys
+from pathlib import Path
 
 from anthropic import Anthropic
 from rich.console import Console
 
-from mybot.compaction.auto import auto_compact
+from mybot.compaction.auto import consolidate_session
 from mybot.compaction.estimate import count_input_tokens
 from mybot.compaction.micro import micro_compact
 from mybot.config import Settings
+from mybot.session import METADATA_CONSOLIDATED_PREFIX, Session, safe_session_filename
 from mybot.tools.definitions import ToolHandlers
 
 log = logging.getLogger(__name__)
 
 # Match REPL user line style: bold label + dim chevron (see cli Prompt.ask)
 _ASSISTANT_LINE_PREFIX = "[bold bright_magenta]Assistant[/] [dim]›:[/] "
+
+
+def _history_path_for_session(settings: Settings, session: Session) -> Path:
+    """
+    获取指定会话的 Markdown 历史文件绝对路径。
+    参数:
+        settings: 配置设置
+        session: 会话对象
+    返回:
+        历史文件绝对路径
+    """
+    # 获取指定会话的 Markdown 历史文件绝对路径
+    return (settings.workdir / "history" / f"{safe_session_filename(session.key)}.md").resolve()
+
+
+def build_api_messages(session: Session) -> list:
+    """
+    构建传递给 Anthropic API 的消息结构：可选的滚动摘要 + 原始尾部。
+    参数:
+        session: 会话对象
+    返回:
+        传递给 Anthropic API 的消息列表
+    """
+    # 构建传递给 Anthropic API 的消息结构：
+    # 如果历史已经被压缩（即 last_consolidated > 0），则前置汇总摘要和过渡语，再接原始窗口
+    tail = session.messages[session.last_consolidated :]  # 未被摘要的新对话尾部
+    prefix = session.metadata.get(METADATA_CONSOLIDATED_PREFIX)  # 查找会话元数据中的摘要内容
+    if session.last_consolidated > 0 and prefix and str(prefix).strip():
+        # 如果有摘要内容，首先添加摘要作为 user 消息，接着加一条 assistant 过渡语，然后拼接最近内容
+        bridge = (
+            "Understood. The messages after this are the recent conversation, "
+            "preserved verbatim."
+        )
+        return [
+            {"role": "user", "content": str(prefix)},
+            {"role": "assistant", "content": bridge},
+            *list(tail),
+        ]
+    # 如果还没有摘要，直接返回未被摘要的全部消息
+    return list(tail)
+
+
+def _ensure_context_under_threshold(
+    session: Session,
+    *,
+    settings: Settings,
+    client: Anthropic,
+    system: str,
+    tools: list,
+    history_path: Path,
+) -> None:
+    """
+    确保会话上下文在阈值以下。
+    参数:
+        session: 会话对象
+        settings: 配置设置
+        client: Anthropic 客户端实例
+        system: 系统提示词
+        tools: 工具列表
+        history_path: 历史文件路径
+    """
+    min_k = settings.consolidate_min_tail_messages        # 最小窗口保留消息数
+    max_steps = settings.consolidate_max_rounds           # 最大归并尝试次数
+    cur_k = max(min_k, settings.summarize_tail_messages)  # 当前窗口保留消息数（尝试归并时动态调整）
+    last_tokens = 0                                       # 上次统计的 token 数
+    steps = 0                                             # 当前尝试归并的轮数
+
+    while steps < max_steps:  # 限定最大步数
+        # 1. 构建当前用于 API 的消息窗口
+        api_messages = build_api_messages(session)
+        # 2. 统计 token 数
+        last_tokens = count_input_tokens(
+            client,
+            model_id=settings.model_id,
+            system=system,
+            messages=api_messages,
+            tools=tools,
+        )
+        # 3. 已低于阈值，无需再归并
+        if last_tokens <= settings.token_threshold:
+            return
+
+        window = session.messages[session.last_consolidated :]  # 当前激活窗口（未归并历史的消息）
+        n = len(window)
+        if n == 0:
+            log.warning("ensure_context_under_threshold: empty active window")
+            return
+
+        log.info(
+            "context over threshold (input_tokens=%s > %s), tail target k=%s",
+            last_tokens,
+            settings.token_threshold,
+            cur_k,
+        )
+
+        # 4. cur_k 不能大于或等于实际窗口长度，否则尝试减小 tail 大小
+        if cur_k >= n:
+            if n <= min_k:
+                
+                log.warning(
+                    "cannot consolidate: window n=%s <= consolidate_min_tail_messages=%s",
+                    n,
+                    min_k,
+                )
+                return
+            new_k = min(n - 1, max(min_k, cur_k // 2))  # 保证 new_k >= min_k，小于当前 n
+            cur_k = new_k
+            steps += 1
+            continue
+
+        # 5. 调用归并（摘要）函数，尝试把当前窗口部分历史转为摘要
+        did = consolidate_session(
+            session,
+            client=client,
+            model_id=settings.model_id,
+            history_path=history_path,
+            max_chars=settings.summarize_max_chars,
+            tail_messages=cur_k,
+            prefix_max_chars=settings.consolidated_prefix_max_chars,
+        )
+        steps += 1
+        if not did:
+            # 归并失败时，缩小目标窗口继续
+            log.warning("consolidate_session returned False; halving tail target k")
+            cur_k = max(min_k, cur_k // 2)
+            continue
+
+        # 6. 归并后再次统计 token，若仍超限继续缩小窗口
+        api_messages = build_api_messages(session)
+        last_tokens = count_input_tokens(
+            client,
+            model_id=settings.model_id,
+            system=system,
+            messages=api_messages,
+            tools=tools,
+        )
+        if last_tokens <= settings.token_threshold:
+            return
+        cur_k = max(min_k, cur_k // 2)
+
+    # 归并尝试上限仍未达标，警告
+    if last_tokens > settings.token_threshold:
+        log.warning(
+            "ensure_context_under_threshold: exhausted consolidate_max_rounds=%s "
+            "(input_tokens=%s > %s)",
+            max_steps,
+            last_tokens,
+            settings.token_threshold,
+        )
 
 
 def _consume_assistant_stream(
@@ -73,7 +224,7 @@ def _consume_assistant_stream(
 
 
 def agent_loop(
-    messages: list,
+    session: Session,
     *,
     settings: Settings,
     client: Anthropic,
@@ -82,42 +233,29 @@ def agent_loop(
     tools: list,
     console: Console | None = None,
 ) -> None:
+    messages = session.messages
+    history_path = _history_path_for_session(settings, session)
+
     # 外层一轮 = 可能多段：每段先 spinner（含建连），再 API stream（收流 → 首段可见文字停 spinner → 打印）；tool 则追加 tool_result 后再进下一段
     while True:
-        # 微压缩消息队列，仅保留最近若干条tool_result，较旧的且长度大于min_replace_len的进行替换为占位符
+        tail_window = session.messages[session.last_consolidated :]
         micro_compact(
-            messages,
+            tail_window,
             keep_recent=settings.keep_recent,
             min_replace_len=settings.min_replace_len,
         )
 
-        # 官方 input_tokens 超阈值则自动压缩历史（与本次 messages.create 参数一致）
-        input_tokens = count_input_tokens(
-                client,
-                model_id=settings.model_id,
-                system=system,
-                messages=messages,
-                tools=tools,
-            )
-        # 如果输入token数量超过阈值，则自动压缩历史
-        if input_tokens > settings.token_threshold:
-            log.info("auto_compact triggered (input_tokens > %s)", settings.token_threshold)
-            # auto_compact 返回一个新的 message 列表，用 messages[:] 原地替换本轮上下文。
-            # 结构为：
-            #   1) user：含老历史摘要 + transcript 路径（完整记录在 .jsonl）
-            #   2) assistant：桥接说明「后面是保留的近况」
-            #   3) （若配置了 summarize_tail_messages）末尾若干条原始 message 原样追加，不参与摘要
-            # 若无尾部保留，则仅上述两条，相当于整段历史被压成摘要轮次。
-            messages[:] = auto_compact(
-                messages,
-                client=client,
-                model_id=settings.model_id,
-                transcript_dir=settings.transcript_dir,
-                max_chars=settings.summarize_max_chars,
-                tail_messages=settings.summarize_tail_messages,
-            )
+        _ensure_context_under_threshold(
+            session,
+            settings=settings,
+            client=client,
+            system=system,
+            tools=tools,
+            history_path=history_path,
+        )
 
-        # 每轮 tool loop：先 spinner（含连到 API 前），再 messages.stream → 首段可见文字停 spinner
+        api_messages = build_api_messages(session)
+
         thinking_holder: list = [None]
         if console is not None:
             thinking_holder[0] = console.status(
@@ -129,7 +267,7 @@ def agent_loop(
             with client.messages.stream(
                 model=settings.model_id,
                 system=system,
-                messages=messages,
+                messages=api_messages,
                 tools=tools,
                 max_tokens=8000,
             ) as stream:
@@ -144,36 +282,29 @@ def agent_loop(
             if t is not None:
                 t.stop()
                 thinking_holder[0] = None
-        # 将LLM的回复追加到消息历史，目前role为assistant
         messages.append({"role": "assistant", "content": response.content})
 
-        # 如果不是工具调用阶段，直接返回（即AI普通回复结束本轮）
         if response.stop_reason != "tool_use":
             return
 
-        results: list = []  # 存放所有工具运行结果
-        manual_compact = False  # 标志位：是否手动压缩
+        results: list = []
+        manual_compact = False
         for block in response.content:
-            # 遍历 LLM 的回复内容，找到工具调用部分
             if block.type == "tool_use":
-                # 如果工具名称为 compact，则触发手动压缩
                 if block.name == "compact":
-                    # 特殊名称compact，触发手动压缩
                     manual_compact = True
                     output = "Compressing..."
                 else:
-                    # 查找工具handler
                     handler = tool_handlers.get(block.name)
                     try:
                         output = (
-                            handler(**block.input)    # 执行工具
+                            handler(**block.input)
                             if handler
                             else f"Unknown tool: {block.name}"
                         )
                     except Exception as e:
-                        output = f"Error: {e}"    # 工具出错返回异常信息
+                        output = f"Error: {e}"
                 log.info("> %s: %s", block.name, str(output)[:200])
-                # 汇总本block的工具运行结果
                 results.append(
                     {
                         "type": "tool_result",
@@ -182,17 +313,15 @@ def agent_loop(
                     }
                 )
 
-        # 将工具执行结果作为user消息，加入历史给AI继续推理
         messages.append({"role": "user", "content": results})
 
         if manual_compact:
-            # 手动 compact：返回值含义同上（摘要桥接 + 可选尾部原文），整体替换 messages。
-            log.info("manual compact")
-            messages[:] = auto_compact(
-                messages,
+            log.info("manual compact → adaptive consolidate")
+            _ensure_context_under_threshold(
+                session,
+                settings=settings,
                 client=client,
-                model_id=settings.model_id,
-                transcript_dir=settings.transcript_dir,
-                max_chars=settings.summarize_max_chars,
-                tail_messages=settings.summarize_tail_messages,
+                system=system,
+                tools=tools,
+                history_path=history_path,
             )
