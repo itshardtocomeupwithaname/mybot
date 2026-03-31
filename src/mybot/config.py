@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
+from mybot.skills_loader import build_skills_summary
+
 CONFIG_FILENAME = "config.json"
 STATE_DIR_NAME = ".mybot"
 DEFAULT_WORKDIR_BASENAME = "workspace"
@@ -316,4 +318,15 @@ Path: `{workspace}`
         identity.strip(),
         platform_policy.strip(),
     ]
+    skills_summary = build_skills_summary(settings.workdir)
+    if skills_summary:
+        parts.append(
+            f"""# Skills
+
+The following skills extend your capabilities. To use a skill, read its SKILL.md file using the read_file tool.
+Skills with available="false" need dependencies installed first - you can try installing them with apt/brew.
+
+{skills_summary}"""
+        )
+    log.info("skills:\n" + skills_summary)
     return "\n\n---\n\n".join(parts)

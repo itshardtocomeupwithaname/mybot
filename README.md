@@ -14,6 +14,7 @@
 | **压缩**    | **micro**：较早 `tool_result` 占位；**auto**：`input_tokens` 超阈值时摘要老历史并写入 transcript；**manual**：模型调用 `compact`。         |
 | **CLI**   | Typer（`-h` / `--help`、`--config`）；Rich（横幅、`You ›` / `Assistant ›` 风格、非流式 Markdown 面板）。                           |
 | **配置**    | 默认 `~/.mybot/config.json`，缺失键自动补全；系统提示含主机本地时间与工作区说明（英文）。                                                         |
+| **Skills** | 工作区 `workdir/skills/<name>/SKILL.md` 与包内置 `bundled_skills`；系统提示中以 XML 列出，模型用 **`read_file`** 读取全文。 |
 
 
 ---
@@ -66,6 +67,12 @@ pip install -e .
 - 首次运行 **`mybot`** 时，若 `model_id` / `anthropic_api_key` 仍为空，且当前为**交互式终端**，会提示在终端内录入（含可选的 **`anthropic_base_url`**）并写入配置文件；完成后直接进入 REPL。
 - 也可先执行 **`mybot init`**（或 **`mybot init -c path/to/config.json`**）完成同样配置；若已有 API key，可选择不更新密钥；向导中会询问兼容端/代理的 **API 基址**，留空表示官方 endpoint。
 - 在**非交互**环境（如管道、部分 CI）下未配置密钥时，进程会以**退出码 2** 退出，并打印配置文件路径；请先在本地执行 `mybot init`、或事先写好 `config.json`。
+
+### Skills（可选）
+
+- 在 **`workdir/skills/<技能名>/SKILL.md`** 下添加 Markdown 说明；启动 REPL 时会把包内的 **`bundled_skills`** 中**尚不存在于工作区同名目录**的技能**复制**到 `workdir/skills/`（不覆盖已有目录）。
+- 系统提示末尾会出现 **`# Skills`** 段与 **XML** 索引（`name`、`description`、`location`、`available`）。**`location`** 始终为 `skills/<name>/SKILL.md`，请用 **`read_file`** 加载。
+- 可选 frontmatter 行：`**description:**` 一行摘要；`**requires_bins:**` 为空格或逗号分隔的可执行名（如 `git`）；本机 `PATH` 中缺任一命令时，该技能在索引里为 **`available="false"`**（提示词中会说明可用 apt/brew 等安装依赖）。
 
 ### 日志行为简述
 
@@ -128,11 +135,13 @@ mybot/
 ├── pyproject.toml
 └── src/mybot/
     ├── agent.py           # 主循环：stream、工具、压缩触发
+    ├── bundled_skills/    # 内置技能（首次启动可复制到 workdir/skills）
     ├── cli.py             # Typer + Rich 入口
     ├── config.py          # 配置、system_prompt
     ├── logging_setup.py
     ├── llm/client.py      # Anthropic 客户端
     ├── compaction/        # estimate, micro, auto
+    ├── skills_loader.py   # 技能发现、XML 摘要、同步到工作区
     └── tools/             # shell, filesystem, web, definitions
 ```
 
