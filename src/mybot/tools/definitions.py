@@ -16,6 +16,12 @@ from mybot.config import Settings
 from mybot.subagent import SubagentManager
 from mybot.tools.filesystem import run_edit, run_read, run_write
 from mybot.tools.shell import run_bash
+from mybot.tools.services import (
+    service_logs,
+    service_status,
+    start_service,
+    stop_service,
+)
 from mybot.tools.web import run_web_fetch, run_web_search
 
 # 工具名 -> 实现函数；须返回 str，作为 tool_result 回传给模型。
@@ -42,6 +48,53 @@ TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {"command": {"type": "string"}},
             "required": ["command"],
+        },
+    },
+    {
+        "name": "start_service",
+        "description": "Start a long-running background service.",  # 启动长期运行的后台服务
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string"},
+                "name": {"type": "string"},
+                "cwd": {"type": "string"},
+            },
+            "required": ["command"],
+        },
+    },
+    {
+        "name": "service_status",
+        "description": "Check background service status.",  # 查询后台服务状态
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "service_id": {"type": "string"},
+                "name": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "service_logs",
+        "description": "Read recent lines from a background service log.",  # 读取后台服务日志
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "service_id": {"type": "string"},
+                "tail": {"type": "integer"},
+            },
+            "required": ["service_id"],
+        },
+    },
+    {
+        "name": "stop_service",
+        "description": "Stop a background service.",  # 停止后台服务
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "service_id": {"type": "string"},
+            },
+            "required": ["service_id"],
         },
     },
     {
@@ -142,7 +195,7 @@ RUN_SUBAGENT_TOOL: dict[str, Any] = {
     "name": "run_subagent",
     "description": (
         "Delegate a self-contained sub-task to an isolated worker with a **fresh context** (no parent chat history). "
-        "The worker has bash, file, and web tools under the same workspace but **cannot** call compact or nest "
+        "The worker has bash, service, file, and web tools under the same workspace but **cannot** call compact or nest "
         "run_subagent. Use for exploration or multi-step investigation that would clutter the main thread; each call "
         "costs extra API rounds. Pass a clear **task** string; the tool returns a **text summary** only."
     ),
@@ -166,6 +219,31 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
     def bash_handler(command: str, **_kw) -> str:
         return run_bash(command, wd)
 
+    def start_service_handler(
+        command: str,
+        name: str | None = None,
+        cwd: str | None = None,
+        **_kw: Any,
+    ) -> str:
+        return start_service(command, wd, name=name, cwd=cwd)
+
+    def service_status_handler(
+        service_id: str | None = None,
+        name: str | None = None,
+        **_kw: Any,
+    ) -> str:
+        return service_status(wd, service_id=service_id, name=name)
+
+    def service_logs_handler(
+        service_id: str,
+        tail: int | None = None,
+        **_kw: Any,
+    ) -> str:
+        return service_logs(wd, service_id, tail=tail)
+
+    def stop_service_handler(service_id: str, **_kw: Any) -> str:
+        return stop_service(wd, service_id)
+
     def read_file_handler(path: str, limit: int | None = None, **_kw) -> str:
         return run_read(path, wd, limit)
 
@@ -185,6 +263,10 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
 
     return {
         "bash": bash_handler,
+        "start_service": start_service_handler,
+        "service_status": service_status_handler,
+        "service_logs": service_logs_handler,
+        "stop_service": stop_service_handler,
         "read_file": read_file_handler,
         "write_file": write_file_handler,
         "edit_file": edit_file_handler,

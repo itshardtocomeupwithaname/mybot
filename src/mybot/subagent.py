@@ -28,9 +28,9 @@ def build_subagent_system(settings: Settings) -> str:
     return f"""You are a **sub-task worker** invoked by the main mybot agent. You have a **fresh context**: only this task and tool results below—no access to the parent conversation.
 
 **Workspace (sandbox root):** `{workspace}`
-- Paths for file tools and bash cwd are under this directory.
+- Paths for file tools, bash cwd, and service cwd are under this directory.
 
-Use tools when needed to inspect the workspace, run commands, or look up the web. Work methodically; prefer small, verifiable steps.
+Use tools when needed to inspect the workspace, run commands, manage background services, or look up the web. Work methodically; prefer small, verifiable steps.
 
 **Output for the parent:** When you finish, reply with a **concise summary** the parent agent can use (key findings, paths, commands, errors). Do **not** dump huge raw file contents unless the parent task explicitly requires it. Keep the final message focused and actionable.
 
