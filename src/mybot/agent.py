@@ -192,6 +192,7 @@ def _consume_assistant_stream(
             for text in stream.text_stream:
                 t = thinking_holder[0]
                 if t is not None and text.strip():
+                    # 如何text不为空，则停止spinner
                     t.stop()
                     thinking_holder[0] = None
                 if console is not None:
@@ -238,6 +239,15 @@ def agent_loop(
 
     # 外层一轮 = 可能多段：每段先 spinner（含建连），再 API stream（收流 → 首段可见文字停 spinner → 打印）；tool 则追加 tool_result 后再进下一段
     while True:
+        thinking_holder: list = [None]
+        if console is not None:
+            thinking_holder[0] = console.status(
+                "[dim]mybot is thinking...[/dim]",
+                spinner="dots",
+            )
+            thinking_holder[0].start()
+
+
         tail_window = session.messages[session.last_consolidated :]
         micro_compact(
             tail_window,
@@ -256,13 +266,7 @@ def agent_loop(
 
         api_messages = build_api_messages(session)
 
-        thinking_holder: list = [None]
-        if console is not None:
-            thinking_holder[0] = console.status(
-                "[dim]mybot is thinking...[/dim]",
-                spinner="dots",
-            )
-            thinking_holder[0].start()
+
         try:
             with client.messages.stream(
                 model=settings.model_id,

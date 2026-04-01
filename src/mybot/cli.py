@@ -398,7 +398,9 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
     log.info("workdir=%s", settings.workdir)
 
     client = create_client(settings)  # 创建 LLM 客户端（如Anthropic）
-    handlers, tools = build_tool_registry(settings)  # 构造工具注册表和工具描述列表
+    # 这里需要把 client 传给 build_tool_registry，是因为部分工具（如 run_subagent 子任务工具管理器）需要用到 LLM 客户端对象（比如和子 agent 通信时复用当前 API 客户端）。
+    # 只有这样，工具系统才能正确支持所有执行场景（包括主 agent 及子 agent 工具的注册和调用）。
+    handlers, tools = build_tool_registry(settings, client)  # 构造工具注册表（handlers）和 API 工具 schema 列表（tools）
 
     manager = SessionManager(settings.workdir)
     chat_id = uuid.uuid4().hex

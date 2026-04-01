@@ -2,15 +2,18 @@
 供 Anthropic Messages API 使用的工具声明与本地执行入口。
 
 - TOOLS: 传给 client.messages.create(..., tools=...) 的 schema 列表（名称、描述、参数 JSON Schema）。
-- build_tool_registry 返回的 handlers: 名称 -> 可调用对象，在 agent 里按 tool_use 实际执行；
-  路径类工具均在 settings.workdir 下通过 safe_path 约束，bash 的 cwd 同为 workdir。
+- build_tool_registry(settings, client) 返回的 handlers: 名称 -> 可调用对象，在 agent 里按 tool_use 实际执行；
+  tools 为 TOOLS 加上 run_subagent；路径类工具均在 settings.workdir 下通过 safe_path 约束，bash 的 cwd 同为 workdir。
 """
 
 from __future__ import annotations
 
 from typing import Any, Callable
 
+from anthropic import Anthropic
+
 from mybot.config import Settings
+from mybot.subagent import SubagentManager
 from mybot.tools.filesystem import run_edit, run_read, run_write
 from mybot.tools.shell import run_bash
 from mybot.tools.web import run_web_fetch, run_web_search
@@ -132,27 +135,38 @@ TOOLS: list[dict[str, Any]] = [
     },
 ]
 
+# Sub-agent cannot call compact or recurse into run_subagent (schemas derived by filtering TOOLS).
+_SUBAGENT_EXCLUDED_NAMES = frozenset({"compact", "run_subagent"})
 
-def build_tool_registry(settings: Settings) -> tuple[ToolHandlers, list[dict[str, Any]]]:
-    """
-    根据当前配置构造工具处理器映射与（不变的）TOOLS 列表。
+RUN_SUBAGENT_TOOL: dict[str, Any] = {
+    "name": "run_subagent",
+    "description": (
+        "Delegate a self-contained sub-task to an isolated worker with a **fresh context** (no parent chat history). "
+        "The worker has bash, file, and web tools under the same workspace but **cannot** call compact or nest "
+        "run_subagent. Use for exploration or multi-step investigation that would clutter the main thread; each call "
+        "costs extra API rounds. Pass a clear **task** string; the tool returns a **text summary** only."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "task": {
+                "type": "string",
+                "description": "Instructions for the sub-worker (goal, constraints, what to report back).",
+            },
+        },
+        "required": ["task"],
+    },
+}
 
-    返回 (handlers, tools)，供 REPL/agent 中 create_client 循环使用。
-    compact 的 handler 仅占位；是否在消息层压缩由 agent 根据 tool 名称分支处理。
-    """
-    wd = settings.workdir # 工作目录，即沙箱目录
 
-    # 手动压缩请求的处理器
-    # **_kw: Any 表示可变参数，即可以传递任意数量的参数
-    def _compact(**_kw: Any) -> str:
-        # 手动压缩请求
-        return "Manual compression requested."
+def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
+    """Handlers shared by parent agent and sub-agent (no compact, no run_subagent)."""
+    wd = settings.workdir
 
-    # handler 的格式其实可以更灵活，比如用嵌套 def 函数，也可以写成标准函数，主要是接口要接受参数并能调底层函数即可
     def bash_handler(command: str, **_kw) -> str:
         return run_bash(command, wd)
 
-    def read_file_handler(path: str, limit: int = None, **_kw) -> str:
+    def read_file_handler(path: str, limit: int | None = None, **_kw) -> str:
         return run_read(path, wd, limit)
 
     def write_file_handler(path: str, content: str, **_kw) -> str:
@@ -169,16 +183,59 @@ def build_tool_registry(settings: Settings) -> tuple[ToolHandlers, list[dict[str
     def web_fetch_handler(url: str, max_chars: int | None = None, **_kw: Any) -> str:
         return run_web_fetch(url, max_chars)
 
-    # handlers 的作用是将工具名称（tool name）映射到对应的处理函数（handler），即 toolname -> function
-    handlers: ToolHandlers = {
+    return {
         "bash": bash_handler,
         "read_file": read_file_handler,
         "write_file": write_file_handler,
         "edit_file": edit_file_handler,
         "web_search": web_search_handler,
         "web_fetch": web_fetch_handler,
-        "compact": _compact,
     }
-    # handlers 是工具处理器映射，tool_name -> handler
-    # TOOLS 是工具列表，每个元素是一个字典，字典中包含 name、description、input_schema 键
-    return handlers, TOOLS
+
+
+def build_tool_registry(
+    settings: Settings, client: Anthropic
+) -> tuple[ToolHandlers, list[dict[str, Any]]]:
+    """
+    根据当前配置构造工具处理器映射与 API tools 列表（含 run_subagent）。
+
+    返回 (handlers, tools)，供 REPL/agent 使用。
+    compact 的 handler 仅占位；是否在消息层压缩由 agent 根据 tool 名称分支处理。
+    """
+    std = _standard_tool_handlers(settings)
+
+    def _compact(**_kw: Any) -> str:
+        return "Manual compression requested."
+
+    child_tools = [
+        t for t in TOOLS if t.get("name") not in _SUBAGENT_EXCLUDED_NAMES
+    ]
+    sub = SubagentManager(
+        settings=settings,
+        client=client,
+        child_tools=child_tools,
+        child_handlers=dict(std),
+    )
+
+    # 子任务工具处理函数
+    def run_subagent_handler(task: str, **_kw: Any) -> str:
+        """
+        子任务工具处理函数：运行子任务工作者。
+        
+        参数:
+            task: 任务提示词
+        
+        返回:
+            子任务结果字符串
+        """
+        return sub.run(task)
+
+    # 主agent工具处理函数
+    handlers: ToolHandlers = {
+        **std,
+        "compact": _compact,
+        "run_subagent": run_subagent_handler,
+    }
+    # 主agent工具列表
+    tools = [*TOOLS, RUN_SUBAGENT_TOOL]
+    return handlers, tools
