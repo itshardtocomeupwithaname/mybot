@@ -290,6 +290,22 @@ def _user_profile_block(workdir: Path) -> str:
     return "# User profile\n\n" + text  # 返回带有标题的用户信息块
 
 
+def _user_profile_maintain_block(workdir: Path) -> str:
+    """注入给模型的说明：根据对话持续、有节制地维护 USER.md。"""
+    path = (workdir / "USER.md").resolve()
+    return f"""## User profile file (`USER.md`)
+Path: `{path}`
+
+When present earlier in this prompt, the **User profile** block is the contents of this file. Treat `USER.md` as the user’s **long-term** preferences and context.
+
+**Keep it accurate over time:** when the user’s messages establish or change **durable** facts—name, languages, communication style, response length, tech stack, role/projects, standing rules—**update `USER.md`** with `read_file` then `edit_file` (or `write_file` if the file is missing).
+
+- Prefer **small, precise edits** that keep existing headings and structure; avoid rewriting the entire file unless it is nearly empty or the user asks.
+- Record only what should **persist across sessions**; skip one-off task details and ephemeral chat.
+- If the user **corrects** earlier profile information, sync `USER.md` to the new truth.
+- Do **not** touch this file on every turn—update when the user clearly adds or confirms lasting profile content."""
+
+
 def system_prompt(settings: Settings) -> str:
     """
     构建系统提示词：身份、运行时、工作区、平台策略、工具、指南。
@@ -366,6 +382,7 @@ Path: `{workspace}`
     user_profile = _user_profile_block(settings.workdir)
     if user_profile:
         parts.append(user_profile)
+    parts.append(_user_profile_maintain_block(settings.workdir))
 
     skills_summary = build_skills_summary(settings.workdir)
     if skills_summary:
