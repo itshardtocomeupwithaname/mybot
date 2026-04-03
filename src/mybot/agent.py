@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import time
 from pathlib import Path
 
 from anthropic import Anthropic
@@ -14,6 +15,7 @@ from mybot.compaction.auto import consolidate_session
 from mybot.compaction.estimate import count_input_tokens
 from mybot.compaction.micro import micro_compact
 from mybot.config import Settings
+from mybot.logging_setup import log_tool_event
 from mybot.session import METADATA_CONSOLIDATED_PREFIX, Session, safe_session_filename
 from mybot.tools.definitions import ToolHandlers
 
@@ -298,17 +300,38 @@ def agent_loop(
                 if block.name == "compact":
                     manual_compact = True
                     output = "Compressing..."
+                    status = "success"
+                    error_message = None
+                    duration_ms = 0
                 else:
                     handler = tool_handlers.get(block.name)
+                    started_at = time.perf_counter()
                     try:
-                        output = (
-                            handler(**block.input)
-                            if handler
-                            else f"Unknown tool: {block.name}"
-                        )
+                        if handler:
+                            output = handler(**block.input)
+                            status = "success"
+                            error_message = None
+                        else:
+                            output = f"Unknown tool: {block.name}"
+                            status = "error"
+                            error_message = output
                     except Exception as e:
                         output = f"Error: {e}"
-                log.info("> %s: %s", block.name, str(output)[:200])
+                        status = "error"
+                        error_message = str(e)
+                    duration_ms = int((time.perf_counter() - started_at) * 1000)
+                log_tool_event(
+                    logger=log,
+                    session_key=session.key,
+                    agent_scope="main",
+                    tool_name=block.name,
+                    tool_use_id=block.id,
+                    tool_input=block.input,
+                    status=status,
+                    duration_ms=duration_ms,
+                    result=output,
+                    error_message=error_message,
+                )
                 results.append(
                     {
                         "type": "tool_result",

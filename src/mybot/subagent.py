@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, Callable
 
 from anthropic import Anthropic
 
 from mybot.config import Settings
+from mybot.logging_setup import log_tool_event
 
 log = logging.getLogger(__name__)
 
@@ -114,23 +116,42 @@ class SubagentManager:
                 # 获取工具处理函数
                 # _child_handlers是一个字典，键是工具名，值是工具处理函数
                 handler = self._child_handlers.get(block.name)
+                started_at = time.perf_counter()
                 try:
                     # 调用工具处理函数
-                    output = (
-                        handler(**block.input)
-                        if handler
-                        else f"Unknown tool: {block.name}"
-                    )
+                    if handler:
+                        output = handler(**block.input)
+                        status = "success"
+                        error_message = None
+                    else:
+                        output = f"Unknown tool: {block.name}"
+                        status = "error"
+                        error_message = output
                 except Exception as e:
                     output = f"Error: {e}"
-                # 记录工具使用信息
-                log.info("subagent > %s: %s", block.name, str(output)[:200])
+                    status = "error"
+                    error_message = str(e)
+                duration_ms = int((time.perf_counter() - started_at) * 1000)
+                returned_output = str(output)[: self._max_tool_result_chars]
+                log_tool_event(
+                    logger=log,
+                    session_key=None,
+                    agent_scope="subagent",
+                    tool_name=block.name,
+                    tool_use_id=block.id,
+                    tool_input=block.input,
+                    status=status,
+                    duration_ms=duration_ms,
+                    result=output,
+                    error_message=error_message,
+                    returned_length=len(returned_output),
+                )
                 # 添加工具结果
                 results.append(
                     {
                         "type": "tool_result",
                         "tool_use_id": block.id,
-                        "content": str(output)[: self._max_tool_result_chars],
+                        "content": returned_output,
                     }
                 )
             # 添加用户消息

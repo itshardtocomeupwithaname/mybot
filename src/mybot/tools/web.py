@@ -57,7 +57,7 @@ def run_web_search(query: str, max_results: int | None = None) -> str:
     if not raw:
         return f"No results for: {q}"
     
-    log.info(f"web_search raw: {raw}")
+    # log.info(f"web_search raw: {raw}")
 
     items: list[dict[str, str]] = []
     for r in raw:
@@ -76,7 +76,7 @@ def run_web_search(query: str, max_results: int | None = None) -> str:
         return f"No results for: {q}"
 
     format_results = _format_results(q, items, n)
-    log.info(f"web_search format_results: {format_results}")
+    # log.info(f"web_search format_results: {format_results}")
     return format_results
 
 
@@ -106,7 +106,7 @@ def run_web_fetch(url: str, max_chars: int | None = None) -> str:
     try:
         ddgs = DDGS(timeout=30)
         result = ddgs.extract(u, fmt="text_markdown")
-        log.info(f"web_fetch result: {result}")
+        # log.info(f"web_fetch result: {result}")
     except Exception as e:
         log.warning("web_fetch failed: %s", e)
         return f"Error: web fetch failed ({e})"
