@@ -275,7 +275,7 @@ def agent_loop(
                 system=system,
                 messages=api_messages,
                 tools=tools,
-                max_tokens=8000,
+                max_tokens=131072,
             ) as stream:
                 response = _consume_assistant_stream(
                     stream,

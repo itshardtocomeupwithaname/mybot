@@ -62,7 +62,7 @@ def default_config_data() -> dict:
         "anthropic_api_key": "",  # Anthropic API密钥
         "anthropic_base_url": None,  # Anthropic自定义API基础URL
         "workdir": "",  # 空则使用 ~/.mybot/workspace
-        "token_threshold": 5000,  # 官方 input_tokens 阈值
+        "token_threshold": 400000,  # input_tokens 阈值
         "keep_recent": 3,  # 保留最近N条tool_result
         "min_replace_len": 100,  # 最小替换长度
         "summarize_max_chars": 50000,  # 老历史摘要输入最大字符数
@@ -362,6 +362,8 @@ Path: `{workspace}`
 | `read_file` | Read a file (optional `limit` on lines) |
 | `write_file` | Create or overwrite a file |
 | `edit_file` | Exact string-replace edits (read the file first) |
+| `glob` | Match file paths by glob pattern (supports `**` recursive) |
+| `grep` | Search file contents by regex (optional file filter, context lines) |
 | `web_search` | Keyword web search (ddgs; titles, snippets, links) |
 | `web_fetch` | Fetch http(s) URL body as Markdown |
 | `run_subagent` | Delegate a **self-contained** sub-task to a worker with **fresh context** (no parent chat); same workspace tools except `compact` and nested `run_subagent`; returns a **text summary** only (extra API cost—use sparingly) |

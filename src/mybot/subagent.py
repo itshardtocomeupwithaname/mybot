@@ -100,7 +100,7 @@ class SubagentManager:
                 system=self._system,
                 messages=sub_messages,
                 tools=self._child_tools,
-                max_tokens=8000,
+                max_tokens=131072,
             )
             # 添加助手消息
             sub_messages.append({"role": "assistant", "content": response.content})

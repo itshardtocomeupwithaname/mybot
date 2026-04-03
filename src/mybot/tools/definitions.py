@@ -22,6 +22,7 @@ from mybot.tools.services import (
     start_service,
     stop_service,
 )
+from mybot.tools.search import run_glob, run_grep
 from mybot.tools.web import run_web_fetch, run_web_search
 
 # 工具名 -> 实现函数；须返回 str，作为 tool_result 回传给模型。
@@ -132,6 +133,42 @@ TOOLS: list[dict[str, Any]] = [
                 "new_text": {"type": "string"},
             },
             "required": ["path", "old_text", "new_text"],
+        },
+    },
+    {
+        "name": "glob",
+        "description": "Match file paths by glob pattern under workspace (supports ** recursive).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pattern": {
+                    "type": "string",
+                    "description": "Glob pattern, e.g. '**/*.py', 'src/**/*.json'",
+                },
+            },
+            "required": ["pattern"],
+        },
+    },
+    {
+        "name": "grep",
+        "description": "Search file contents by regex pattern under workspace.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pattern": {
+                    "type": "string",
+                    "description": "Regex pattern to search for",
+                },
+                "glob_filter": {
+                    "type": "string",
+                    "description": "Optional file type filter, e.g. '*.py'",
+                },
+                "context": {
+                    "type": "integer",
+                    "description": "Lines of context before/after each match (default 0)",
+                },
+            },
+            "required": ["pattern"],
         },
     },
     {
@@ -253,6 +290,17 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
     def edit_file_handler(path: str, old_text: str, new_text: str, **_kw) -> str:
         return run_edit(path, old_text, new_text, wd)
 
+    def glob_handler(pattern: str, **_kw) -> str:
+        return run_glob(pattern, wd)
+
+    def grep_handler(
+        pattern: str,
+        glob_filter: str | None = None,
+        context: int = 0,
+        **_kw,
+    ) -> str:
+        return run_grep(pattern, wd, glob_filter=glob_filter, context=context)
+
     def web_search_handler(
         query: str, max_results: int | None = None, **_kw: Any
     ) -> str:
@@ -270,6 +318,8 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
         "read_file": read_file_handler,
         "write_file": write_file_handler,
         "edit_file": edit_file_handler,
+        "glob": glob_handler,
+        "grep": grep_handler,
         "web_search": web_search_handler,
         "web_fetch": web_fetch_handler,
     }
