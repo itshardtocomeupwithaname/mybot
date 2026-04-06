@@ -17,6 +17,7 @@ from mybot.compaction.micro import micro_compact
 from mybot.config import Settings
 from mybot.logging_setup import log_tool_event
 from mybot.session import METADATA_CONSOLIDATED_PREFIX, Session, safe_session_filename
+from mybot.tool_ui import render_tool_finish, render_tool_start
 from mybot.tools.definitions import ToolHandlers
 
 log = logging.getLogger(__name__)
@@ -297,6 +298,10 @@ def agent_loop(
         manual_compact = False
         for block in response.content:
             if block.type == "tool_use":
+                try:
+                    render_tool_start(console, block.name, dict(block.input))
+                except Exception as e:
+                    log.warning("tool start render failed: %s", e)
                 if block.name == "compact":
                     manual_compact = True
                     output = "Compressing..."
@@ -320,6 +325,18 @@ def agent_loop(
                         status = "error"
                         error_message = str(e)
                     duration_ms = int((time.perf_counter() - started_at) * 1000)
+                try:
+                    render_tool_finish(
+                        console,
+                        block.name,
+                        dict(block.input),
+                        status,
+                        duration_ms,
+                        str(output),
+                        error_message,
+                    )
+                except Exception as e:
+                    log.warning("tool finish render failed: %s", e)
                 log_tool_event(
                     logger=log,
                     session_key=session.key,
