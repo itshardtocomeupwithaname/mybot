@@ -13,5 +13,18 @@
   "consolidate_max_rounds": 32,
   "log_level": "INFO",
   "log_file": "",
-  "stream_output": true
+  "stream_output": true,
+  "mcp_servers": {
+    "_comment": "MCP 服务器配置示例（删除 _comment 键后使用）",
+    "example_stdio": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
+      "env": {},
+      "transport": "stdio"
+    },
+    "example_http": {
+      "url": "https://example.com/mcp",
+      "transport": "http"
+    }
+  }
 }

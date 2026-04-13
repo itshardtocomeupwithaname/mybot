@@ -2,8 +2,8 @@
 供 Anthropic Messages API 使用的工具声明与本地执行入口。
 
 - TOOLS: 传给 client.messages.create(..., tools=...) 的 schema 列表（名称、描述、参数 JSON Schema）。
-- build_tool_registry(settings, client) 返回的 handlers: 名称 -> 可调用对象，在 agent 里按 tool_use 实际执行；
-  tools 为 TOOLS 加上 run_subagent；路径类工具均在 settings.workdir 下通过 safe_path 约束，bash 的 cwd 同为 workdir。
+- build_tool_registry(settings, client, mcp_manager) 返回的 handlers: 名称 -> 可调用对象，在 agent 里按 tool_use 实际执行；
+  tools 为 TOOLS 加上 run_subagent 及 MCP 工具；路径类工具均在 settings.workdir 下通过 safe_path 约束，bash 的 cwd 同为 workdir。
 """
 
 from __future__ import annotations
@@ -326,13 +326,16 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
 
 
 def build_tool_registry(
-    settings: Settings, client: Anthropic
+    settings: Settings,
+    client: Anthropic,
+    mcp_manager: Any | None = None,
 ) -> tuple[ToolHandlers, list[dict[str, Any]]]:
     """
-    根据当前配置构造工具处理器映射与 API tools 列表（含 run_subagent）。
+    根据当前配置构造工具处理器映射与 API tools 列表（含 run_subagent 及 MCP 工具）。
 
     返回 (handlers, tools)，供 REPL/agent 使用。
     compact 的 handler 仅占位；是否在消息层压缩由 agent 根据 tool 名称分支处理。
+    mcp_manager 为可选的 MCPManager 实例，若提供则将其发现的工具合并到 registry。
     """
     std = _standard_tool_handlers(settings)
 
@@ -370,4 +373,12 @@ def build_tool_registry(
     }
     # 主agent工具列表
     tools = [*TOOLS, RUN_SUBAGENT_TOOL]
+
+    # 合并 MCP 工具（子 agent 不包含 MCP 工具）
+    if mcp_manager is not None:
+        mcp_handlers = mcp_manager.get_handlers()
+        mcp_tools = mcp_manager.get_tools()
+        handlers.update(mcp_handlers)
+        tools.extend(mcp_tools)
+
     return handlers, tools

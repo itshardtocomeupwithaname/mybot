@@ -31,6 +31,7 @@ from mybot.config import (
 )
 from mybot.llm.client import create_client
 from mybot.logging_setup import setup_logging
+from mybot.mcp_manager import MCPManager
 from mybot.skills_loader import sync_bundled_into_workspace
 from mybot.steering_sync import sync_steering_templates
 from mybot.session import (
@@ -357,11 +358,52 @@ def _handle_slash_session(
     if sub == "" or sub.lower() == "list":
         # 如果没有参数或参数为 list，则进入交互式选择会话
         choice = _interactive_session_choice(manager, session)
-        # 交互里回车取消时，仍然算“已处理 /session”
+        # 交互里回车取消时，仍然算"已处理 /session"
         return choice if choice is not None else (session, session.messages)
     # 输入内容无效时，打印用法提示
     console.print("[yellow]用法：[/][dim]/session[/] · [dim]/session list[/] · [dim]/session 3[/] · [dim]/session new[/]")
     return (session, session.messages)
+
+
+def _handle_slash_mcp(query: str, mcp_manager: MCPManager | None) -> bool:
+    """
+    处理 /mcp 指令。返回 True 表示已处理该命令。
+    参数:
+        query: 用户输入的指令
+        mcp_manager: MCP 管理器实例（可能为 None）
+    """
+    raw = query.strip()
+    if not raw.lower().startswith("/mcp"):
+        return False
+
+    if mcp_manager is None:
+        console.print("[dim]未配置 MCP 服务器。[/]")
+        return True
+
+    infos = mcp_manager.get_server_info()
+    if not infos:
+        console.print("[dim]未配置 MCP 服务器。[/]")
+        return True
+
+    table = Table(title="MCP 服务器", show_header=True, header_style="bold dim")
+    table.add_column("Server", style="cyan")
+    table.add_column("Transport", style="dim")
+    table.add_column("Status", style="bold")
+    table.add_column("Tools", style="dim")
+
+    for info in infos:
+        status = info["status"]
+        if status == "online":
+            status_str = "[green]● online[/]"
+        elif status == "failed":
+            status_str = "[red]○ failed[/]"
+        else:
+            status_str = f"[dim]{status}[/]"
+        tool_names = ", ".join(info["tools"]) if info["tools"] else "(none)"
+        table.add_row(info["name"], info["transport"], status_str, tool_names)
+
+    console.print(table)
+    return True
 
 
 def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
@@ -397,10 +439,30 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
     setup_logging(settings.log_level, log_file=settings.log_file)  # 日志初始化
     log.info("workdir=%s", settings.workdir)
 
+    # 连接 MCP 服务器
+    mcp_manager: MCPManager | None = None
+    if settings.mcp_servers:
+        try:
+            mcp_manager = MCPManager(settings.mcp_servers, settings.workdir)
+            connected = mcp_manager.start()
+            if connected:
+                console.print(f"[green]MCP 服务器已连接:[/] {', '.join(connected)}")
+            failed = [
+                info["name"] for info in mcp_manager.get_server_info()
+                if info["status"] != "online"
+            ]
+            if failed:
+                console.print(
+                    f"[yellow]MCP 服务器连接失败:[/] {', '.join(failed)}"
+                )
+        except Exception as exc:
+            log.warning("MCP 初始化失败，跳过: %s", exc, exc_info=True)
+            console.print(f"[yellow]MCP 初始化失败，已跳过: {exc}[/]")
+            mcp_manager = None
+
     client = create_client(settings)  # 创建 LLM 客户端（如Anthropic）
-    # 这里需要把 client 传给 build_tool_registry，是因为部分工具（如 run_subagent 子任务工具管理器）需要用到 LLM 客户端对象（比如和子 agent 通信时复用当前 API 客户端）。
-    # 只有这样，工具系统才能正确支持所有执行场景（包括主 agent 及子 agent 工具的注册和调用）。
-    handlers, tools = build_tool_registry(settings, client)  # 构造工具注册表（handlers）和 API 工具 schema 列表（tools）
+    # 构造工具注册表（handlers）和 API 工具 schema 列表（tools），含 MCP 工具
+    handlers, tools = build_tool_registry(settings, client, mcp_manager=mcp_manager)
 
     manager = SessionManager(settings.workdir)
     chat_id = uuid.uuid4().hex
@@ -408,7 +470,13 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
     history: list = session.messages  # 与 session.messages 同一列表引用
     log.info("session chat_id=%s", session.key)
 
+    # MCP 工具列表（供 system_prompt 使用）
+    mcp_tools = mcp_manager.get_tools() if mcp_manager else []
+
     # 构造会话面板副标题
+    mcp_hint = ""
+    if mcp_manager:
+        mcp_hint = ("\n", ("MCP: ", "dim"), ("/mcp", "bold"), (" 查看服务器和工具 · ", "dim"))
     subtitle = Text.assemble(
         ("Workspace\n", "dim"),
         (str(settings.workdir), "cyan"),
@@ -419,6 +487,7 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
         ("Sessions: ", "dim"),
         ("/session", "bold"),
         (" 列出或切换 · ", "dim"),
+        *mcp_hint,
         ("Exit: ", "dim"),
         ("q", "bold"),
         (" · ", "dim"),
@@ -466,6 +535,10 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
                 console.print("[dim]Please enter a message.[/]\n")
                 continue
 
+            # 处理 /mcp 指令
+            if _handle_slash_mcp(query, mcp_manager):
+                continue
+
             # 处理 /session 指令
             switched = _handle_slash_session(query, manager, session)
             # 如果切换会话成功，则更新会话和历史记录
@@ -473,7 +546,7 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
                 session, history = switched
                 continue
 
-            system = system_prompt(settings)
+            system = system_prompt(settings, mcp_tools=mcp_tools)
             history.append({"role": "user", "content": query})
             if len(history) == 1 and session.title == DEFAULT_SESSION_TITLE:
                 session.title = clip_session_title(query)
@@ -506,6 +579,9 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
             console.print("\n")
     finally:
         manager.save(session)
+        # 断开所有 MCP 服务器
+        if mcp_manager is not None:
+            mcp_manager.stop()
 
 
 @app.command("init")

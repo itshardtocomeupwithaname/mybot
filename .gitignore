@@ -10,3 +10,4 @@ build/
 *.jsonl
 .worktrees/
 docs/superpowers/
+.playwright-mcp/
