@@ -4,11 +4,12 @@
 from __future__ import annotations
 
 import logging
+import re
 import sys
 import time
 from pathlib import Path
 
-from anthropic import Anthropic
+from anthropic import Anthropic, BadRequestError
 from rich.console import Console
 
 from mybot.compaction.auto import consolidate_session
@@ -21,6 +22,29 @@ from mybot.tool_ui import render_tool_finish, render_tool_start
 from mybot.tools.definitions import ToolHandlers
 
 log = logging.getLogger(__name__)
+
+_BASE64_PATTERN = re.compile(r"data:image/[a-zA-Z+]+;base64,[A-Za-z0-9+/=]{100,}")
+
+
+def _truncate_tool_result(text: str, max_chars: int) -> str:
+    if len(text) <= max_chars:
+        return text
+    cleaned = _BASE64_PATTERN.sub("[image data removed]", text)
+    if len(cleaned) <= max_chars:
+        return cleaned
+    return cleaned[:max_chars] + f"\n...[truncated, original {len(text)} chars]"
+
+
+def _truncate_all_tool_results(messages: list, *, max_chars: int = 2000) -> None:
+    for msg in messages:
+        if msg["role"] == "user" and isinstance(msg.get("content"), list):
+            for part in msg["content"]:
+                if isinstance(part, dict) and part.get("type") == "tool_result":
+                    text = part.get("content")
+                    if isinstance(text, str) and len(text) > max_chars:
+                        part["content"] = _truncate_tool_result(text, max_chars)
+                    elif isinstance(text, list):
+                        part["content"] = "[output replaced: too large]"
 
 # Match REPL user line style: bold label + dim chevron (see cli Prompt.ask)
 _ASSISTANT_LINE_PREFIX = "[bold bright_magenta]Assistant[/] [dim]›:[/] "
@@ -74,6 +98,7 @@ def _ensure_context_under_threshold(
     system: str,
     tools: list,
     history_path: Path,
+    override_token_threshold: int | None = None,
 ) -> None:
     """
     确保会话上下文在阈值以下。
@@ -84,7 +109,13 @@ def _ensure_context_under_threshold(
         system: 系统提示词
         tools: 工具列表
         history_path: 历史文件路径
+        override_token_threshold: 若指定，则用该值代替 settings.token_threshold（用于 API 返回「上下文超限」后的紧急压缩）
     """
+    threshold = (
+        override_token_threshold
+        if override_token_threshold is not None
+        else settings.token_threshold
+    )
     min_k = settings.consolidate_min_tail_messages        # 最小窗口保留消息数
     max_steps = settings.consolidate_max_rounds           # 最大归并尝试次数
     cur_k = max(min_k, settings.summarize_tail_messages)  # 当前窗口保留消息数（尝试归并时动态调整）
@@ -103,7 +134,7 @@ def _ensure_context_under_threshold(
             tools=tools,
         )
         # 3. 已低于阈值，无需再归并
-        if last_tokens <= settings.token_threshold:
+        if last_tokens <= threshold:
             return
 
         window = session.messages[session.last_consolidated :]  # 当前激活窗口（未归并历史的消息）
@@ -115,7 +146,7 @@ def _ensure_context_under_threshold(
         log.info(
             "context over threshold (input_tokens=%s > %s), tail target k=%s",
             last_tokens,
-            settings.token_threshold,
+            threshold,
             cur_k,
         )
 
@@ -160,19 +191,63 @@ def _ensure_context_under_threshold(
             messages=api_messages,
             tools=tools,
         )
-        if last_tokens <= settings.token_threshold:
+        if last_tokens <= threshold:
             return
         cur_k = max(min_k, cur_k // 2)
 
     # 归并尝试上限仍未达标，警告
-    if last_tokens > settings.token_threshold:
+    if last_tokens > threshold:
         log.warning(
             "ensure_context_under_threshold: exhausted consolidate_max_rounds=%s "
             "(input_tokens=%s > %s)",
             max_steps,
             last_tokens,
-            settings.token_threshold,
+            threshold,
         )
+
+
+def _parse_api_context_limit_message(exc: BaseException) -> int | None:
+    """从 400 错误文案中解析「上下文上限」数字，例如 'limit (2013)'。"""
+    m = re.search(r"limit\s*\(\s*(\d+)\s*\)", str(exc))
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def _is_context_window_bad_request(exc: BaseException) -> bool:
+    if not isinstance(exc, BadRequestError):
+        return False
+    s = str(exc).lower()
+    return "context window" in s or "exceeds limit" in s
+
+
+def _prepare_request_context(
+    session: Session,
+    *,
+    settings: Settings,
+    client: Anthropic,
+    system: str,
+    tools: list,
+    history_path: Path,
+    override_token_threshold: int | None = None,
+) -> None:
+    """Layer1 micro + Layer2 阈值检查（可选紧急阈值）。"""
+    tail_window = session.messages[session.last_consolidated :]
+    micro_compact(
+        tail_window,
+        keep_recent=settings.keep_recent,
+        min_replace_len=settings.min_replace_len,
+        max_content_chars=settings.tool_result_max_chars,
+    )
+    _ensure_context_under_threshold(
+        session,
+        settings=settings,
+        client=client,
+        system=system,
+        tools=tools,
+        history_path=history_path,
+        override_token_threshold=override_token_threshold,
+    )
 
 
 def _consume_assistant_stream(
@@ -251,14 +326,7 @@ def agent_loop(
             thinking_holder[0].start()
 
 
-        tail_window = session.messages[session.last_consolidated :]
-        micro_compact(
-            tail_window,
-            keep_recent=settings.keep_recent,
-            min_replace_len=settings.min_replace_len,
-        )
-
-        _ensure_context_under_threshold(
+        _prepare_request_context(
             session,
             settings=settings,
             client=client,
@@ -266,24 +334,90 @@ def agent_loop(
             tools=tools,
             history_path=history_path,
         )
-
         api_messages = build_api_messages(session)
 
-
         try:
-            with client.messages.stream(
-                model=settings.model_id,
-                system=system,
-                messages=api_messages,
-                tools=tools,
-                max_tokens=65536,
-            ) as stream:
-                response = _consume_assistant_stream(
-                    stream,
-                    stream_output=settings.stream_output,
-                    console=console,
-                    thinking_holder=thinking_holder,
+            try:
+                with client.messages.stream(
+                    model=settings.model_id,
+                    system=system,
+                    messages=api_messages,
+                    tools=tools,
+                    max_tokens=65536,
+                ) as stream:
+                    response = _consume_assistant_stream(
+                        stream,
+                        stream_output=settings.stream_output,
+                        console=console,
+                        thinking_holder=thinking_holder,
+                    )
+            except BadRequestError as e:
+                if not _is_context_window_bad_request(e):
+                    raise
+                cap = _parse_api_context_limit_message(e)
+                base = cap if cap is not None else 2000
+                emergency = max(256, base - 200)
+                log.warning(
+                    "API context window exceeded (reported cap=%s); "
+                    "retrying after compact with effective threshold=%s",
+                    cap,
+                    emergency,
                 )
+                _prepare_request_context(
+                    session,
+                    settings=settings,
+                    client=client,
+                    system=system,
+                    tools=tools,
+                    history_path=history_path,
+                    override_token_threshold=emergency,
+                )
+                api_messages = build_api_messages(session)
+                try:
+                    with client.messages.stream(
+                        model=settings.model_id,
+                        system=system,
+                        messages=api_messages,
+                        tools=tools,
+                        max_tokens=65536,
+                    ) as stream:
+                        response = _consume_assistant_stream(
+                            stream,
+                            stream_output=settings.stream_output,
+                            console=console,
+                            thinking_holder=thinking_holder,
+                        )
+                except BadRequestError as e2:
+                    if not _is_context_window_bad_request(e2):
+                        raise
+                    log.warning(
+                        "API context still exceeded after emergency compact; "
+                        "aggressively truncating large tool_results"
+                    )
+                    _truncate_all_tool_results(session.messages, max_chars=2000)
+                    _prepare_request_context(
+                        session,
+                        settings=settings,
+                        client=client,
+                        system=system,
+                        tools=tools,
+                        history_path=history_path,
+                        override_token_threshold=emergency,
+                    )
+                    api_messages = build_api_messages(session)
+                    with client.messages.stream(
+                        model=settings.model_id,
+                        system=system,
+                        messages=api_messages,
+                        tools=tools,
+                        max_tokens=65536,
+                    ) as stream:
+                        response = _consume_assistant_stream(
+                            stream,
+                            stream_output=settings.stream_output,
+                            console=console,
+                            thinking_holder=thinking_holder,
+                        )
         finally:
             t = thinking_holder[0]
             if t is not None:
@@ -353,7 +487,9 @@ def agent_loop(
                     {
                         "type": "tool_result",
                         "tool_use_id": block.id,
-                        "content": str(output),
+                        "content": _truncate_tool_result(
+                            str(output), settings.tool_result_max_chars
+                        ),
                     }
                 )
 

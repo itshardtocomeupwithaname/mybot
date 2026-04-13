@@ -47,10 +47,10 @@ No test suite, linter, or CI is configured.
 | `compaction/auto.py` | Layer 2/3: summarize older turns, save to history, advance cursor |
 | `tools/definitions.py` | Tool schemas (Anthropic format), `build_tool_registry()` |
 | `tools/paths.py` | `safe_path()` — sandbox all filesystem access under workdir, rejects `..` |
-| `tools/shell.py` | `run_bash()` — 60s timeout, dangerous-command blocklist |
+| `tools/shell.py` | `run_bash()` — foreground (60s timeout) and `background=true` mode for long-running processes; background registry via `bg_registry.py` |
+| `tools/bg_registry.py` | Minimal background process registry (PID/command/log path in JSON) |
 | `tools/filesystem.py` | `run_read/run_write/run_edit` — file I/O via `safe_path()` |
 | `tools/web.py` | DuckDuckGo search (`ddgs`) and web fetch |
-| `tools/services.py` | Background process management (start/status/logs/stop) with JSON registry |
 | `skills_loader.py` | Discover skills in `workdir/skills/*/SKILL.md`, sync bundled skills, inject XML summary into system prompt |
 | `steering_sync.py` | Copy SOUL.md/AGENTS.md/TOOLS.md/USER.md templates into workdir on startup (never overwrite) |
 | `llm/client.py` | Anthropic client factory (handles base_url, env var cleanup) |
@@ -75,11 +75,11 @@ Three layers keep context within token limits:
 - Source: `src/mybot/`
 - Templates (seeded into workdir on first run): `src/mybot/templates/`
 - Bundled skills (synced to workdir): `src/mybot/bundled_skills/`
-- At runtime, workdir (`~/.mybot/workspace` by default) holds sessions/, skills/, services/, history/, and steering markdown files
+- At runtime, workdir (`~/.mybot/workspace` by default) holds sessions/, skills/, services/logs/, history/, and steering markdown files
 
 ## Conventions
 
 - Comments and docstrings are a mix of Chinese and English
 - All filesystem tools are sandboxed under workdir via `safe_path()` — path traversal (`..`) is rejected
-- Session and service registry writes are atomic (write to `.tmp`, then `os.replace()`)
-- Services on Windows use Job Objects for process tree cleanup; on POSIX use process groups
+- Session and background registry writes are atomic (write to `.tmp`, then `os.replace()`)
+- Background bash processes use `DETACHED_PROCESS` (Windows) or `start_new_session` (POSIX) to detach from the REPL
