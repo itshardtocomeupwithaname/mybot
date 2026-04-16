@@ -551,15 +551,26 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
             if len(history) == 1 and session.title == DEFAULT_SESSION_TITLE:
                 session.title = clip_session_title(query)
 
-            agent_loop(
-                session,
-                settings=settings,
-                client=client,
-                system=system,
-                tool_handlers=handlers,
-                tools=tools,
-                console=console,
-            )
+            try:
+                agent_loop(
+                    session,
+                    settings=settings,
+                    client=client,
+                    system=system,
+                    tool_handlers=handlers,
+                    tools=tools,
+                    console=console,
+                )
+            except Exception as exc:
+                t_name = type(exc).__name__
+                console.print(
+                    f"\n[red]Agent error ({t_name}):[/] {exc}\n"
+                    "[dim]You can retry or start a new conversation.[/]\n"
+                )
+                log.warning("agent_loop failed: %s", exc, exc_info=True)
+                if history and history[-1].get("role") == "user":
+                    history.pop()
+                continue
 
             manager.save(session)
 
