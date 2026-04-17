@@ -206,16 +206,29 @@ class MCPManager:
             pass
 
     async def _connect_all(self) -> None:
-        """异步连接所有配置的 MCP 服务器。"""
+        """并行连接所有配置的 MCP 服务器，每个服务器独立超时。"""
+        tasks = []
         for name, cfg in self._configs.items():
-            try:
-                if cfg.transport == "http" and cfg.url:
-                    await self._connect_http(name, cfg)
-                else:
-                    await self._connect_stdio(name, cfg)
-            except Exception as exc:
-                log.warning("MCP server '%s' 连接失败: %s", name, exc)
-                self._server_status[name] = "failed"
+            tasks.append(self._connect_one(name, cfg))
+        await asyncio.gather(*tasks)
+
+    async def _connect_one(
+        self, name: str, cfg: MCPServerConfig, timeout: float = 15.0
+    ) -> None:
+        """连接单个 MCP 服务器，带独立超时控制。"""
+        try:
+            connect_coro = (
+                self._connect_http(name, cfg)
+                if cfg.transport == "http" and cfg.url
+                else self._connect_stdio(name, cfg)
+            )
+            await asyncio.wait_for(connect_coro, timeout=timeout)
+        except asyncio.TimeoutError:
+            log.warning("MCP server '%s' 连接超时 (%ss)", name, timeout)
+            self._server_status[name] = "timeout"
+        except Exception as exc:
+            log.warning("MCP server '%s' 连接失败: %s", name, exc)
+            self._server_status[name] = "failed"
 
     async def _connect_stdio(self, name: str, cfg: MCPServerConfig) -> None:
         """通过 stdio 传输连接 MCP 服务器。"""
