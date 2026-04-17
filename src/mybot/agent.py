@@ -15,7 +15,7 @@ from mybot.compaction.auto import consolidate_session
 from mybot.compaction.estimate import count_input_tokens
 from mybot.compaction.micro import micro_compact
 from mybot.config import Settings
-from mybot.llm.adapter import ContextLimitError, LLMClient
+from mybot.llm.adapter import ContextLimitError, LLMClient, LLMResponse, LLMStream, TextBlock
 from mybot.logging_setup import log_tool_event
 from mybot.session import METADATA_CONSOLIDATED_PREFIX, Session, safe_session_filename
 from mybot.token_tracker import TokenTracker
@@ -225,16 +225,18 @@ def _prepare_request_context(
 
 
 def _consume_assistant_stream(
-    stream: LLMClient,
+    stream: LLMStream,
     *,
     stream_output: bool,
     console: Console | None,
     thinking_holder: list,
-):
+) -> LLMResponse:
+    text_parts: list[str] = []
     try:
         if stream_output:
             prefix_sent = False
             for text in stream.text_stream:
+                text_parts.append(text)
                 t = thinking_holder[0]
                 if t is not None and text.strip():
                     t.stop()
@@ -258,9 +260,22 @@ def _consume_assistant_stream(
                         prefix_sent = True
                     print(text, end="", flush=True)
         else:
-            for _ in stream.text_stream:
-                pass
+            for text in stream.text_stream:
+                text_parts.append(text)
         return stream.get_final_response()
+    except KeyboardInterrupt:
+        stream.cleanup()
+        if console is not None and stream_output:
+            console.print("\n[dim]⏹ Interrupted[/]\n")
+        elif stream_output:
+            print("\n⏹ Interrupted\n")
+        combined = "".join(text_parts)
+        if combined:
+            return LLMResponse(
+                content=[TextBlock(text=combined)],
+                stop_reason="end_turn",
+            )
+        return LLMResponse(content=[], stop_reason="end_turn")
     finally:
         t = thinking_holder[0]
         if t is not None:
@@ -317,6 +332,10 @@ def agent_loop(
                     console=console,
                     thinking_holder=thinking_holder,
                 )
+            except KeyboardInterrupt:
+                if console is not None:
+                    console.print("[dim]⏹ Interrupted before streaming started.[/]\n")
+                response = LLMResponse(content=[], stop_reason="end_turn")
             except ContextLimitError as e:
                 cap = e.reported_cap
                 base = cap if cap is not None else 2000

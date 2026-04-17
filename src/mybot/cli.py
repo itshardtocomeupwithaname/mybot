@@ -19,7 +19,7 @@ from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
 
-from mybot.agent import agent_loop
+from mybot.agent import agent_loop, _history_path_for_session, _prepare_request_context
 from mybot.config import (
     credentials_configured,
     ensure_config_file,
@@ -508,6 +508,49 @@ def _handle_slash_mcp(query: str, mcp_manager: MCPManager | None) -> bool:
     return True
 
 
+def _handle_slash_compact(
+    query: str,
+    session: Session,
+    settings: "Settings",
+    client: "LLMClient",
+    mcp_tools: list,
+    tools: list,
+) -> bool:
+    """处理 /compact 指令。手动触发 auto-compaction。返回 True 表示已处理。"""
+    if not query.strip().lower().startswith("/compact"):
+        return False
+
+    history_path = _history_path_for_session(settings, session)
+    system = system_prompt(settings, mcp_tools=mcp_tools)
+    prev_consolidated = session.last_consolidated
+    try:
+        _prepare_request_context(
+            session,
+            settings=settings,
+            client=client,
+            system=system,
+            tools=tools,
+            history_path=history_path,
+        )
+    except Exception as exc:
+        console.print(f"[red]Compact failed:[/] {exc}\n")
+        return True
+
+    active = len(session.messages) - session.last_consolidated
+    if session.last_consolidated > prev_consolidated:
+        compacted = session.last_consolidated - prev_consolidated
+        console.print(
+            f"[green]Compacted.[/] {compacted} messages summarized → "
+            f"{active} active messages remain. "
+            f"[dim]History: {history_path.name}[/]\n"
+        )
+    else:
+        console.print(
+            f"[dim]No compaction needed. {active} active messages, within threshold.[/]\n"
+        )
+    return True
+
+
 def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
     ensure_config_file(cfg_path)  # 确保配置文件存在（如不存在则复制示例文件）
     if not credentials_configured(cfg_path): # 如果配置文件不存在，或者 model_id 和 api_key 为空，则提示用户配置
@@ -589,6 +632,9 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
         ("Sessions: ", "dim"),
         ("/session", "bold"),
         (" 列出或切换 · ", "dim"),
+        ("Compact: ", "dim"),
+        ("/compact", "bold"),
+        (" · ", "dim"),
         *mcp_hint,
         ("Exit: ", "dim"),
         ("q", "bold"),
@@ -598,6 +644,7 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
         ("bye", "bold"),
         (" · ", "dim"),
         ("Ctrl+C", "bold"),
+        (" 退出 · 生成中中断", "dim"),
     )
     banner_text = Text(MYBOT_ASCII_BANNER, style="bold bright_cyan")
     welcome_body = Group(
@@ -643,6 +690,11 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
             if _handle_slash_mcp(query, mcp_manager):
                 continue
 
+            # 处理 /compact 指令
+            if _handle_slash_compact(query, session, settings, client, mcp_tools, tools):
+                manager.save(session)
+                continue
+
             # 处理 /session 指令
             switched = _handle_slash_session(query, manager, session)
             # 如果切换会话成功，则更新会话和历史记录
@@ -668,6 +720,8 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
                 )
                 if tracker.request_count > 0:
                     console.print(tracker.format_line())
+            except KeyboardInterrupt:
+                console.print("[dim]⏹ Interrupted.[/]\n")
             except Exception as exc:
                 t_name = type(exc).__name__
                 console.print(

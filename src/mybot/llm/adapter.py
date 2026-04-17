@@ -69,6 +69,9 @@ class LLMStream:
     def get_final_response(self) -> LLMResponse:
         raise NotImplementedError
 
+    def cleanup(self) -> None:
+        pass
+
 
 # ---------------------------------------------------------------------------
 # Unified exceptions
@@ -183,6 +186,9 @@ class _AnthropicStream(LLMStream):
         return self
 
     def __exit__(self, *args):
+        self._cleanup()
+
+    def cleanup(self) -> None:
         self._cleanup()
 
 
