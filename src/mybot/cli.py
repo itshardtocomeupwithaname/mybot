@@ -40,6 +40,7 @@ from mybot.session import (
     SessionManager,
     clip_session_title,
 )
+from mybot.token_tracker import TokenTracker
 from mybot.tools.definitions import build_tool_registry
 
 log = logging.getLogger(__name__)
@@ -618,6 +619,8 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
         f"[dim]当前[/] [bold]{session.title}[/] [dim]· chat_id[/] [cyan]{session.key}[/] [dim]·[/] [bold]/session[/] [dim]管理会话[/]\n"
     )
 
+    tracker = TokenTracker(model_id=settings.model_id)
+
     # 主 REPL 循环
     try:
         while True:
@@ -661,7 +664,10 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
                     tool_handlers=handlers,
                     tools=tools,
                     console=console,
+                    tracker=tracker,
                 )
+                if tracker.request_count > 0:
+                    console.print(tracker.format_line())
             except Exception as exc:
                 t_name = type(exc).__name__
                 console.print(

@@ -47,9 +47,16 @@ class ToolUseBlock:
 
 
 @dataclass
+class TokenUsage:
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+@dataclass
 class LLMResponse:
     content: list[TextBlock | ToolUseBlock]
     stop_reason: str  # "tool_use" | "end_turn"
+    usage: TokenUsage = field(default_factory=TokenUsage)
 
 
 class LLMStream:
@@ -158,7 +165,11 @@ class _AnthropicStream(LLMStream):
             else:
                 blocks.append(TextBlock(text=str(b)))
         stop = "tool_use" if msg.stop_reason == "tool_use" else "end_turn"
-        return LLMResponse(content=blocks, stop_reason=stop)
+        usage = TokenUsage(
+            input_tokens=getattr(msg.usage, "input_tokens", 0),
+            output_tokens=getattr(msg.usage, "output_tokens", 0),
+        )
+        return LLMResponse(content=blocks, stop_reason=stop, usage=usage)
 
     def _cleanup(self) -> None:
         if not self._cleaned:
@@ -253,7 +264,11 @@ class AnthropicAdapter(LLMClient):
             else:
                 blocks.append(TextBlock(text=str(b)))
         stop = "tool_use" if msg.stop_reason == "tool_use" else "end_turn"
-        return LLMResponse(content=blocks, stop_reason=stop)
+        usage = TokenUsage(
+            input_tokens=getattr(msg.usage, "input_tokens", 0),
+            output_tokens=getattr(msg.usage, "output_tokens", 0),
+        )
+        return LLMResponse(content=blocks, stop_reason=stop, usage=usage)
 
     def count_tokens(
         self,
@@ -400,7 +415,11 @@ def _openai_response_to_llm(response: Any) -> LLMResponse:
 
     finish = choice.finish_reason
     stop = "tool_use" if finish == "tool_calls" else "end_turn"
-    return LLMResponse(content=blocks, stop_reason=stop)
+    usage = TokenUsage(
+        input_tokens=getattr(response.usage, "prompt_tokens", 0),
+        output_tokens=getattr(response.usage, "completion_tokens", 0),
+    )
+    return LLMResponse(content=blocks, stop_reason=stop, usage=usage)
 
 
 class _OpenAIStream(LLMStream):
@@ -411,6 +430,7 @@ class _OpenAIStream(LLMStream):
         self._tool_call_buffers: dict[int, dict[str, Any]] = {}
         self._finish_reason: str = "stop"
         self._consumed = False
+        self._usage: TokenUsage = TokenUsage()
 
     @property
     def text_stream(self) -> Iterator[str]:
@@ -420,6 +440,12 @@ class _OpenAIStream(LLMStream):
 
         for chunk in self._raw_iter:
             if not chunk.choices:
+                # Last chunk may have usage only
+                if hasattr(chunk, "usage") and chunk.usage is not None:
+                    self._usage = TokenUsage(
+                        input_tokens=getattr(chunk.usage, "prompt_tokens", 0),
+                        output_tokens=getattr(chunk.usage, "completion_tokens", 0),
+                    )
                 continue
             delta = chunk.choices[0].delta
             finish = chunk.choices[0].finish_reason
@@ -466,7 +492,7 @@ class _OpenAIStream(LLMStream):
             )
 
         stop = "tool_use" if self._finish_reason == "tool_calls" else "end_turn"
-        return LLMResponse(content=blocks, stop_reason=stop)
+        return LLMResponse(content=blocks, stop_reason=stop, usage=self._usage)
 
 
 def _is_openai_context_limit(exc: BaseException) -> bool:
@@ -512,6 +538,7 @@ class OpenAIAdapter(LLMClient):
                 tools=oai_tools if oai_tools else None,
                 max_tokens=max_tokens,
                 stream=True,
+                stream_options={"include_usage": True},
             )
         except BadRequestError as exc:
             if _is_openai_context_limit(exc):

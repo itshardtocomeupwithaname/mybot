@@ -18,6 +18,7 @@ from mybot.config import Settings
 from mybot.llm.adapter import ContextLimitError, LLMClient
 from mybot.logging_setup import log_tool_event
 from mybot.session import METADATA_CONSOLIDATED_PREFIX, Session, safe_session_filename
+from mybot.token_tracker import TokenTracker
 from mybot.tool_ui import render_tool_finish, render_tool_start
 from mybot.tools.definitions import ToolHandlers
 
@@ -276,6 +277,7 @@ def agent_loop(
     tool_handlers: ToolHandlers,
     tools: list,
     console: Console | None = None,
+    tracker: TokenTracker | None = None,
 ) -> None:
     messages = session.messages
     history_path = _history_path_for_session(settings, session)
@@ -383,6 +385,8 @@ def agent_loop(
             if t is not None:
                 t.stop()
                 thinking_holder[0] = None
+        if tracker is not None:
+            tracker.add(response.usage)
         messages.append({"role": "assistant", "content": [b.to_dict() for b in response.content]})
 
         if response.stop_reason != "tool_use":
