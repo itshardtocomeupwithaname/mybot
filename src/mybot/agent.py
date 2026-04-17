@@ -9,13 +9,13 @@ import sys
 import time
 from pathlib import Path
 
-from anthropic import Anthropic, BadRequestError
 from rich.console import Console
 
 from mybot.compaction.auto import consolidate_session
 from mybot.compaction.estimate import count_input_tokens
 from mybot.compaction.micro import micro_compact
 from mybot.config import Settings
+from mybot.llm.adapter import ContextLimitError, LLMClient
 from mybot.logging_setup import log_tool_event
 from mybot.session import METADATA_CONSOLIDATED_PREFIX, Session, safe_session_filename
 from mybot.tool_ui import render_tool_finish, render_tool_start
@@ -94,23 +94,12 @@ def _ensure_context_under_threshold(
     session: Session,
     *,
     settings: Settings,
-    client: Anthropic,
+    client: LLMClient,
     system: str,
     tools: list,
     history_path: Path,
     override_token_threshold: int | None = None,
 ) -> None:
-    """
-    确保会话上下文在阈值以下。
-    参数:
-        session: 会话对象
-        settings: 配置设置
-        client: Anthropic 客户端实例
-        system: 系统提示词
-        tools: 工具列表
-        history_path: 历史文件路径
-        override_token_threshold: 若指定，则用该值代替 settings.token_threshold（用于 API 返回「上下文超限」后的紧急压缩）
-    """
     threshold = (
         override_token_threshold
         if override_token_threshold is not None
@@ -206,32 +195,16 @@ def _ensure_context_under_threshold(
         )
 
 
-def _parse_api_context_limit_message(exc: BaseException) -> int | None:
-    """从 400 错误文案中解析「上下文上限」数字，例如 'limit (2013)'。"""
-    m = re.search(r"limit\s*\(\s*(\d+)\s*\)", str(exc))
-    if m:
-        return int(m.group(1))
-    return None
-
-
-def _is_context_window_bad_request(exc: BaseException) -> bool:
-    if not isinstance(exc, BadRequestError):
-        return False
-    s = str(exc).lower()
-    return "context window" in s or "exceeds limit" in s
-
-
 def _prepare_request_context(
     session: Session,
     *,
     settings: Settings,
-    client: Anthropic,
+    client: LLMClient,
     system: str,
     tools: list,
     history_path: Path,
     override_token_threshold: int | None = None,
 ) -> None:
-    """Layer1 micro + Layer2 阈值检查（可选紧急阈值）。"""
     tail_window = session.messages[session.last_consolidated :]
     micro_compact(
         tail_window,
@@ -251,26 +224,18 @@ def _prepare_request_context(
 
 
 def _consume_assistant_stream(
-    stream,
+    stream: LLMClient,
     *,
     stream_output: bool,
     console: Console | None,
     thinking_holder: list,
 ):
-    """
-    单次 LLM 流（tool loop 里每进一次 ``messages.stream`` 调用一次）。
-
-    ``thinking_holder`` 为 ``[rich.Status | None]``：已由调用方 ``start()``，本函数读 ``text_stream``；
-    仅在**第一个有内容的块**（``text.strip()`` 非空）时 ``stop()`` 并置 ``holder[0]=None``；
-    各块照常打印。无此类块（如仅 tool_use）则在 finally 里停 spinner。返回 ``get_final_message()``。
-    """
     try:
         if stream_output:
             prefix_sent = False
             for text in stream.text_stream:
                 t = thinking_holder[0]
                 if t is not None and text.strip():
-                    # 如何text不为空，则停止spinner
                     t.stop()
                     thinking_holder[0] = None
                 if console is not None:
@@ -294,7 +259,7 @@ def _consume_assistant_stream(
         else:
             for _ in stream.text_stream:
                 pass
-        return stream.get_final_message()
+        return stream.get_final_response()
     finally:
         t = thinking_holder[0]
         if t is not None:
@@ -306,7 +271,7 @@ def agent_loop(
     session: Session,
     *,
     settings: Settings,
-    client: Anthropic,
+    client: LLMClient,
     system: str,
     tool_handlers: ToolHandlers,
     tools: list,
@@ -315,7 +280,6 @@ def agent_loop(
     messages = session.messages
     history_path = _history_path_for_session(settings, session)
 
-    # 外层一轮 = 可能多段：每段先 spinner（含建连），再 API stream（收流 → 首段可见文字停 spinner → 打印）；tool 则追加 tool_result 后再进下一段
     while True:
         thinking_holder: list = [None]
         if console is not None:
@@ -338,23 +302,21 @@ def agent_loop(
 
         try:
             try:
-                with client.messages.stream(
+                stream = client.stream_create(
                     model=settings.model_id,
                     system=system,
                     messages=api_messages,
                     tools=tools,
                     max_tokens=65536,
-                ) as stream:
-                    response = _consume_assistant_stream(
-                        stream,
-                        stream_output=settings.stream_output,
-                        console=console,
-                        thinking_holder=thinking_holder,
-                    )
-            except BadRequestError as e:
-                if not _is_context_window_bad_request(e):
-                    raise
-                cap = _parse_api_context_limit_message(e)
+                )
+                response = _consume_assistant_stream(
+                    stream,
+                    stream_output=settings.stream_output,
+                    console=console,
+                    thinking_holder=thinking_holder,
+                )
+            except ContextLimitError as e:
+                cap = e.reported_cap
                 base = cap if cap is not None else 2000
                 emergency = max(256, base - 200)
                 log.warning(
@@ -374,22 +336,20 @@ def agent_loop(
                 )
                 api_messages = build_api_messages(session)
                 try:
-                    with client.messages.stream(
+                    stream = client.stream_create(
                         model=settings.model_id,
                         system=system,
                         messages=api_messages,
                         tools=tools,
                         max_tokens=65536,
-                    ) as stream:
-                        response = _consume_assistant_stream(
-                            stream,
-                            stream_output=settings.stream_output,
-                            console=console,
-                            thinking_holder=thinking_holder,
-                        )
-                except BadRequestError as e2:
-                    if not _is_context_window_bad_request(e2):
-                        raise
+                    )
+                    response = _consume_assistant_stream(
+                        stream,
+                        stream_output=settings.stream_output,
+                        console=console,
+                        thinking_holder=thinking_holder,
+                    )
+                except ContextLimitError:
                     log.warning(
                         "API context still exceeded after emergency compact; "
                         "aggressively truncating large tool_results"
@@ -405,25 +365,25 @@ def agent_loop(
                         override_token_threshold=emergency,
                     )
                     api_messages = build_api_messages(session)
-                    with client.messages.stream(
+                    stream = client.stream_create(
                         model=settings.model_id,
                         system=system,
                         messages=api_messages,
                         tools=tools,
                         max_tokens=65536,
-                    ) as stream:
-                        response = _consume_assistant_stream(
-                            stream,
-                            stream_output=settings.stream_output,
-                            console=console,
-                            thinking_holder=thinking_holder,
-                        )
+                    )
+                    response = _consume_assistant_stream(
+                        stream,
+                        stream_output=settings.stream_output,
+                        console=console,
+                        thinking_holder=thinking_holder,
+                    )
         finally:
             t = thinking_holder[0]
             if t is not None:
                 t.stop()
                 thinking_holder[0] = None
-        messages.append({"role": "assistant", "content": response.content})
+        messages.append({"role": "assistant", "content": [b.to_dict() for b in response.content]})
 
         if response.stop_reason != "tool_use":
             return

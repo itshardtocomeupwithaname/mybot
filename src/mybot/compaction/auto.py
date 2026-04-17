@@ -7,8 +7,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
-from anthropic import Anthropic
-
+from mybot.llm.adapter import LLMClient
 from mybot.session import METADATA_CONSOLIDATED_PREFIX, Session
 
 log = logging.getLogger(__name__)
@@ -76,33 +75,17 @@ def append_markdown_section(
 
 def _summarize_conversation_segment(
     *,
-    client: Anthropic, # Anthropic客户端
-    model_id: str, # 模型ID
-    head: list, # 消息列表
-    max_chars: int, # 最大字符数
-    history_path: Path, # 历史文件路径  
-    abs_start: int, # 开始索引
-    abs_end: int, # 结束索引
+    client: LLMClient,
+    model_id: str,
+    head: list,
+    max_chars: int,
+    history_path: Path,
+    abs_start: int,
+    abs_end: int,
 ) -> str:
-    """
-    总结对话片段，输出markdown友好文本。
-    
-    参数:
-        client: Anthropic客户端
-        model_id: 模型ID
-        head: 消息列表
-        max_chars: 最大字符数
-        history_path: 历史文件路径
-        abs_start: 开始索引
-        abs_end: 结束索引
-    """
-    # 将head（消息列表）转为JSON字符串，default=str用于处理不可序列化对象，ensure_ascii=False保留中文等非ASCII字符
     blob = json.dumps(head, default=str, ensure_ascii=False)
-    # 取JSON字符串的后max_chars个字符，确保摘要不会超出长度限制
     conversation_text = blob[-max_chars:] if len(blob) > max_chars else blob
-    # 得到历史文件的绝对路径字符串
     hist_ref = str(history_path.resolve())
-    # 生成prompt，要求AI总结对话片段，输出markdown友好文本
     prompt = (
         "The following JSON is an EARLIER segment of a coding-agent conversation. "
         "More recent turns remain in the active session tail and will be sent verbatim to you after this consolidation.\n"
@@ -115,35 +98,35 @@ def _summarize_conversation_segment(
         "1) What was accomplished, 2) State leading up to the omitted recent turns, "
         "3) Key decisions and constraints. "
         "Be concise but preserve critical details.\n\n"
-        + conversation_text # 对话片段的JSON字符串
+        + conversation_text
     )
-    # 调用Anthropic客户端生成摘要，max_tokens设定生成回复最大长度
-    response = client.messages.create(
+    response = client.create(
         model=model_id,
+        system="",
         messages=[{"role": "user", "content": prompt}],
+        tools=[],
         max_tokens=2000,
     )
     block = response.content[0]
-    # 如果block有text属性，则返回其内容，否则返回block的字符串表现形式
     return block.text if hasattr(block, "text") else str(block)
 
 
 def consolidate_session(
     session: Session,
     *,
-    client: Anthropic,
+    client: LLMClient,
     model_id: str,
     history_path: Path,
     max_chars: int,
-    tail_messages: int = 0, # 保留的尾部消息条数
-    prefix_max_chars: int = 80_000, # 合并前缀最大字符数
+    tail_messages: int = 0,
+    prefix_max_chars: int = 80_000,
 ) -> bool:
     """
     合并会话历史，将较旧的消息摘要写入历史文件，并在元数据中维护合并进度和片段摘要。
     
     参数说明：
         session: 当前 Session 对象，包含全部消息及合并进度 (last_consolidated)。
-        client: Anthropic 客户端实例，用于调用模型生成摘要。
+        client: LLMClient 实例，用于调用模型生成摘要。
         model_id: 使用的模型ID（如 "claude-3-opus-20240229"）。
         history_path: markdown 合并历史的目标文件路径。
         max_chars: 摘要时输入消息内容允许的最大字符数（超出则截断）。

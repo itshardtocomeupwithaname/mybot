@@ -29,7 +29,7 @@ from mybot.config import (
     save_config_dict,
     system_prompt,
 )
-from mybot.llm.client import create_client
+from mybot.llm.client import create_llm_client
 from mybot.logging_setup import setup_logging
 from mybot.mcp_manager import MCPManager
 from mybot.skills_loader import sync_bundled_into_workspace
@@ -111,18 +111,15 @@ def _config_step_rule(step: int, total: int, title_zh: str) -> None:
     )
 
 
-_CFG_STEPS = 3 # 配置步骤总数
+_CFG_STEPS = 4
 
 
 def run_interactive_config(path: Path, *, reconfigure: bool) -> None:
-    """
-    Rich 向导：写入 model_id、anthropic_api_key、anthropic_base_url（可选）。
-    reconfigure=True（mybot init）时可在已有值基础上修改；密钥可选择保留。
-    """
     data = load_and_sync_config_keys(path)
+    cur_provider = str(data.get("provider") or "anthropic").strip().lower()
     cur_m = str(data.get("model_id") or "").strip()
-    cur_k = str(data.get("anthropic_api_key") or "").strip()
-    cur_base_raw = data.get("anthropic_base_url")
+    cur_k = str(data.get("api_key") or "").strip()
+    cur_base_raw = data.get("base_url")
     if cur_base_raw is None or (
         isinstance(cur_base_raw, str) and not str(cur_base_raw).strip()
     ):
@@ -132,63 +129,73 @@ def run_interactive_config(path: Path, *, reconfigure: bool) -> None:
 
     _config_wizard_intro(path, reconfigure=reconfigure)
 
-    _config_step_rule(1, _CFG_STEPS, "Model ID")
+    _config_step_rule(1, _CFG_STEPS, "Provider")
+    provider = Prompt.ask(
+        "[bold]LLM Provider[/] [dim](anthropic / openai)[/]",
+        default=cur_provider,
+    ).strip().lower()
+    if provider not in ("anthropic", "openai"):
+        console.print(f"[yellow]|[/] 不支持 '{provider}'，回退到 anthropic")
+        provider = "anthropic"
+
+    _config_step_rule(2, _CFG_STEPS, "Model ID")
     while True:
         model_id = Prompt.ask(
-            "[bold]Model ID[/] [dim](model_id · 必填)[/]",
+            "[bold]Model ID[/] [dim](必填)[/]",
             default=cur_m,
         ).strip()
         if model_id:
             break
         console.print("[yellow]|[/] [yellow]model_id 不能为空。[/]")
 
-    _config_step_rule(2, _CFG_STEPS, "API Key")
+    _config_step_rule(3, _CFG_STEPS, "API Key")
     if reconfigure and cur_k:
         if Confirm.ask(
-            "[bold]更新API Key？[/] [dim](是否使用新的 anthropic_api_key)[/]",
+            "[bold]更新 API Key？[/]",
             default=False,
         ):
             while True:
                 api_key = Prompt.ask(
-                    "[bold]API Key[/] [dim](anthropic_api_key · 必填)[/]",
+                    "[bold]API Key[/] [dim](必填)[/]",
                     password=True,
                 ).strip()
                 if api_key:
                     break
-                console.print("[yellow]|[/] [yellow]anthropic_api_key 不能为空。[/]")
+                console.print("[yellow]|[/] [yellow]api_key 不能为空。[/]")
         else:
             api_key = cur_k
     else:
         while True:
             api_key = Prompt.ask(
-                "[bold]API Key[/] [dim](anthropic_api_key · 必填)[/]",
+                "[bold]API Key[/] [dim](必填)[/]",
                 password=True,
             ).strip()
             if api_key:
                 break
-            console.print("[yellow]|[/] [yellow]anthropic_api_key 不能为空。[/]")
+            console.print("[yellow]|[/] [yellow]api_key 不能为空。[/]")
 
-    _config_step_rule(3, _CFG_STEPS, "API 基址（可选）")
+    _config_step_rule(4, _CFG_STEPS, "API 基址（可选）")
     base_hint = Panel(
         Text.from_markup(
             "[dim]· 兼容端 / 代理的 API Base URL；留空表示官方 endpoint。\n"
-            "· 输入单个 [bold]-[/][dim] 清除已保存的地址；直接回车保留上方默认值（若有）。[/]"
+            "· 输入单个 [bold]-[/] 清除已保存的地址；直接回车保留上方默认值（若有）。[/]"
         ),
         border_style="dim",
         padding=(0, 1),
     )
     console.print(base_hint)
     base_line = Prompt.ask(
-        "[bold]API Base URL[/] [dim](anthropic_base_url · 可选)[/]",
+        "[bold]API Base URL[/] [dim](可选)[/]",
         default=cur_u,
     ).strip()
     if not base_line or base_line == "-":
-        data["anthropic_base_url"] = None
+        data["base_url"] = None
     else:
-        data["anthropic_base_url"] = base_line
+        data["base_url"] = base_line
 
+    data["provider"] = provider
     data["model_id"] = model_id
-    data["anthropic_api_key"] = api_key
+    data["api_key"] = api_key
     save_config_dict(path, data)
 
 
@@ -414,7 +421,7 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
             console.print(
                 Panel(
                     Text.from_markup(
-                        "[yellow]尚未配置 model_id / anthropic_api_key。[/]\n\n"
+                        "[yellow]尚未配置 model_id / api_key。[/]\n\n"
                         f"[dim]配置文件[/]\n[cyan]{cfg_path.resolve()}[/]\n\n"
                         "请在交互式终端运行 [bold]mybot init[/]，或直接编辑上述文件后重试。\n"
                         "[dim]（非交互环境无法启动 REPL。）[/]"
@@ -460,7 +467,7 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
             console.print(f"[yellow]MCP 初始化失败，已跳过: {exc}[/]")
             mcp_manager = None
 
-    client = create_client(settings)  # 创建 LLM 客户端（如Anthropic）
+    client = create_llm_client(settings)
     # 构造工具注册表（handlers）和 API 工具 schema 列表（tools），含 MCP 工具
     handlers, tools = build_tool_registry(settings, client, mcp_manager=mcp_manager)
 
@@ -608,7 +615,7 @@ def init_command(
         resolve_path=True,
     ),
 ) -> None:
-    """交互式写入 model_id、anthropic_api_key，以及可选的 anthropic_base_url。"""
+    """交互式写入 provider、model_id、api_key，以及可选的 base_url。"""
     cfg_path = _resolve_cfg_path(config)
     ensure_config_file(cfg_path)
     # 运行交互式配置，reconfigure=True 表示需要重新配置

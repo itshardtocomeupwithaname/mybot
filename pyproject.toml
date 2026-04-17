@@ -12,6 +12,7 @@ dependencies = [
     "anthropic>=0.25.0",
     "ddgs>=8.0.0",
     "mcp>=1.0.0",
+    "openai>=1.0.0",
     "rich>=13.0.0",
     "typer>=0.12.0",
 ]

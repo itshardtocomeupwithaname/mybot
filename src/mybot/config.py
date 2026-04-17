@@ -42,9 +42,10 @@ def default_config_data() -> dict:
     返回默认配置项字典。
 
     各项说明:
-        model_id: 必填，Claude或其他模型的ID
-        anthropic_api_key: 必填，Anthropic API密钥
-        anthropic_base_url: 可选，自定义API基址URL（如有代理时使用）
+        provider: 必填，"anthropic" 或 "openai"
+        model_id: 必填，模型ID
+        api_key: 必填，对应 provider 的 API 密钥
+        base_url: 可选，自定义API基址URL（如有代理时使用）
         workdir: 可选，agent 沙箱根目录（空字符串则默认 ~/.mybot/workspace）
         token_threshold: 可选，官方 count_tokens 的 input_tokens 超此值时自动 compact（默认 5000）
         keep_recent: 可选，保留最近N条tool_result正文，较旧的替换为占位符
@@ -58,23 +59,24 @@ def default_config_data() -> dict:
         log_file: 可选，日志文件路径；空字符串则 workdir/log/YYYY-MM-DD.log；JSON null 表示不写文件
     """
     return {
-        "model_id": "",  # 模型ID
-        "anthropic_api_key": "",  # Anthropic API密钥
-        "anthropic_base_url": None,  # Anthropic自定义API基础URL
-        "workdir": "",  # 空则使用 ~/.mybot/workspace
-        "token_threshold": 400000,  # input_tokens 阈值
-        "keep_recent": 3,  # 保留最近N条tool_result
-        "min_replace_len": 100,  # 最小替换长度
-        "summarize_max_chars": 50000,  # 老历史摘要输入最大字符数
-        "summarize_tail_messages": 6,  # 保留最近几条 message 原文
-        "consolidated_prefix_max_chars": 80000,  # API 用摘要前缀长度上限
-        "consolidate_min_tail_messages": 1,  # 自适应 k 下限
-        "consolidate_max_rounds": 32,  # 超阈整合最大步数
-        "tool_result_max_chars": 50000,  # tool_result content 最大字符数（超出截断）
-        "log_level": "INFO",  # 日志级别
-        "log_file": "",  # 空则 workdir/log/日期.log；null 表示仅控制台
-        "stream_output": True,  # REPL 是否流式打印模型文本（false 则结束后整段打印）
-        "mcp_servers": {},  # MCP 服务器配置，键为服务器名；参见 config.example.json
+        "model_id": "",
+        "api_key": "",
+        "base_url": None,
+        "workdir": "",
+        "token_threshold": 400000,
+        "keep_recent": 3,
+        "min_replace_len": 100,
+        "summarize_max_chars": 50000,
+        "summarize_tail_messages": 6,
+        "consolidated_prefix_max_chars": 80000,
+        "consolidate_min_tail_messages": 1,
+        "consolidate_max_rounds": 32,
+        "tool_result_max_chars": 50000,
+        "log_level": "INFO",
+        "log_file": "",
+        "stream_output": True,
+        "mcp_servers": {},
+        "provider": "anthropic",
     }
 
 
@@ -122,13 +124,12 @@ def load_and_sync_config_keys(path: Path) -> dict:
 
 
 def credentials_configured(path: Path) -> bool:
-    """model_id 与 anthropic_api_key 均已非空时返回 True（与 load_settings 校验一致）。"""
+    """检查 model_id 与 api_key 是否均已配置。"""
     data = load_and_sync_config_keys(path)
-    model_id = str(data.get("model_id") or "").strip() # 获取 model_id
-    api_key = str(data.get("anthropic_api_key") or "").strip() # 获取 anthropic_api_key
-    
+    model_id = str(data.get("model_id") or "").strip()
+    api_key = str(data.get("api_key") or "").strip()
     log.info(f"model_id: {model_id}, api_key: {api_key}")
-    return bool(model_id and api_key) # 如果 model_id 和 api_key 都不为空，则返回 True
+    return bool(model_id and api_key)
 
 
 def save_config_dict(path: Path, data: dict) -> None:
@@ -145,8 +146,8 @@ def save_config_dict(path: Path, data: dict) -> None:
 class Settings:
     workdir: Path
     model_id: str
-    anthropic_api_key: str
-    anthropic_base_url: str | None
+    api_key: str
+    base_url: str | None
     token_threshold: int
     keep_recent: int
     min_replace_len: int
@@ -159,7 +160,8 @@ class Settings:
     log_level: str
     log_file: Path | None
     stream_output: bool
-    mcp_servers: dict  # MCP 服务器配置
+    mcp_servers: dict
+    provider: str
 
 
 def load_settings(config_path: Path | None = None) -> Settings:
@@ -178,18 +180,20 @@ def load_settings(config_path: Path | None = None) -> Settings:
     if not model_id:
         raise RuntimeError("config.json 中的 model_id 不能为空")
 
-    # 读取并校验 anthropic_api_key 配置项
-    api_key = str(data.get("anthropic_api_key") or "").strip()
-    if not api_key:
-        raise RuntimeError("config.json 中的 anthropic_api_key 不能为空")
+    # 读取 provider
+    provider = str(data.get("provider") or "anthropic").strip().lower()
+    if provider not in ("anthropic", "openai"):
+        raise RuntimeError(f"不支持的 provider: {provider}（仅支持 anthropic / openai）")
 
-    # 处理 anthropic_base_url，可为空
-    base_url_raw = data.get("anthropic_base_url")
-    # 如果 base_url_raw 为空或者为空字符串，则 anthropic_base_url 为 None
+    api_key = str(data.get("api_key") or "").strip()
+    if not api_key:
+        raise RuntimeError("config.json 中的 api_key 不能为空")
+
+    base_url_raw = data.get("base_url")
     if base_url_raw is None or (isinstance(base_url_raw, str) and not base_url_raw.strip()):
-        anthropic_base_url: str | None = None
+        base_url: str | None = None
     else:
-        anthropic_base_url = str(base_url_raw).strip()
+        base_url = str(base_url_raw).strip()
 
     # 处理 workdir，空则 ~/.mybot/workspace
     workdir_raw = data.get("workdir")
@@ -251,8 +255,8 @@ def load_settings(config_path: Path | None = None) -> Settings:
     return Settings(
         workdir=workdir,
         model_id=model_id,
-        anthropic_api_key=api_key,
-        anthropic_base_url=anthropic_base_url,
+        api_key=api_key,
+        base_url=base_url,
         token_threshold=token_threshold,
         keep_recent=keep_recent,
         min_replace_len=min_replace_len,
@@ -266,6 +270,7 @@ def load_settings(config_path: Path | None = None) -> Settings:
         log_file=log_file_path,
         stream_output=stream_output,
         mcp_servers=mcp_servers,
+        provider=provider,
     )
 
 

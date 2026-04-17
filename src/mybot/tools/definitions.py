@@ -1,7 +1,7 @@
 """
-供 Anthropic Messages API 使用的工具声明与本地执行入口。
+供 LLM API 使用的工具声明与本地执行入口。
 
-- TOOLS: 传给 client.messages.create(..., tools=...) 的 schema 列表（名称、描述、参数 JSON Schema）。
+- TOOLS: 传给 LLM API 的 schema 列表（名称、描述、参数 JSON Schema）。
 - build_tool_registry(settings, client, mcp_manager) 返回的 handlers: 名称 -> 可调用对象，在 agent 里按 tool_use 实际执行；
   tools 为 TOOLS 加上 run_subagent 及 MCP 工具；路径类工具均在 settings.workdir 下通过 safe_path 约束，bash 的 cwd 同为 workdir。
 """
@@ -10,9 +10,8 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from anthropic import Anthropic
-
 from mybot.config import Settings
+from mybot.llm.adapter import LLMClient
 from mybot.subagent import SubagentManager
 from mybot.tools.filesystem import run_edit, run_read, run_write
 from mybot.tools.shell import run_bash
@@ -255,7 +254,7 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
 
 def build_tool_registry(
     settings: Settings,
-    client: Anthropic,
+    client: LLMClient,
     mcp_manager: Any | None = None,
 ) -> tuple[ToolHandlers, list[dict[str, Any]]]:
     """
