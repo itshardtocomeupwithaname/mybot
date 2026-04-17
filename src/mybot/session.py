@@ -194,6 +194,19 @@ class SessionManager:
         """
         return self._sessions_dir / f"{safe_session_filename(key)}.jsonl"
 
+    def delete(self, key: str) -> bool:
+        """删除会话：移除缓存 + 删除 JSONL 文件 + 删除对应 history md 文件。"""
+        self._cache.pop(key, None)
+        path = self.path_for_key(key)
+        deleted = False
+        if path.is_file():
+            path.unlink()
+            deleted = True
+        hist = self.history_path(key)
+        if hist.is_file():
+            hist.unlink()
+        return deleted
+
     def invalidate(self, key: str) -> None:
         """
         从缓存中移除指定会话。

@@ -301,6 +301,91 @@ def _apply_session_pick(
     return new_sess, new_sess.messages
 
 
+def _parse_delete_indices(spec: str, max_n: int) -> list[int] | None:
+    """解析删除序号表达式，返回 1-based 索引列表。
+
+    支持: '3' / '1,3,5' / '2-5' / '1,3-5,7' / 'all'
+    """
+    spec = spec.strip().lower()
+    if spec == "all":
+        return list(range(1, max_n + 1))
+    indices: set[int] = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            bounds = part.split("-", 1)
+            try:
+                lo, hi = int(bounds[0].strip()), int(bounds[1].strip())
+            except ValueError:
+                return None
+            for i in range(lo, hi + 1):
+                indices.add(i)
+        else:
+            try:
+                indices.add(int(part))
+            except ValueError:
+                return None
+    return sorted(i for i in indices if 1 <= i <= max_n) or None
+
+
+def _apply_session_delete(
+    manager: SessionManager,
+    session: Session,
+    n: int,
+) -> None:
+    infos = manager.merge_list_with_current(session)
+    if n < 1 or n > len(infos):
+        console.print(f"[yellow]序号超出范围：1–{len(infos)}[/]")
+        return
+    target = infos[n - 1]
+    if target.key == session.key:
+        console.print("[yellow]不能删除当前正在使用的会话。[/]")
+        return
+    if not Confirm.ask(
+        f"[bold]删除会话[/] [cyan]{target.title}[/] [dim]·[/] [dim]{target.key}[/]？",
+        default=False,
+    ):
+        return
+    manager.delete(target.key)
+    console.print(f"[green]已删除会话[/] [dim]{target.key}[/]")
+
+
+def _apply_session_batch_delete(
+    manager: SessionManager,
+    session: Session,
+    spec: str,
+) -> None:
+    """批量删除会话。spec 支持: '3' / '1,3,5' / '2-5' / 'all'"""
+    infos = manager.merge_list_with_current(session)
+    if not infos:
+        console.print("[dim]暂无会话记录。[/]")
+        return
+    indices = _parse_delete_indices(spec, len(infos))
+    if not indices:
+        console.print("[yellow]无效的序号表达式。[/]")
+        console.print("[dim]支持：3 / 1,3,5 / 2-5 / 1,3-5 / all[/]")
+        return
+    targets = []
+    for i in indices:
+        t = infos[i - 1]
+        if t.key == session.key:
+            console.print(f"[yellow]跳过当前会话 #{i}[/]")
+            continue
+        targets.append(t)
+    if not targets:
+        console.print("[dim]无符合条件的会话。[/]")
+        return
+    names = ", ".join(f"[cyan]{t.title}[/]" for t in targets)
+    console.print(f"将删除 {len(targets)} 个会话：{names}")
+    if not Confirm.ask("[bold]确认删除？[/]", default=False):
+        return
+    for t in targets:
+        manager.delete(t.key)
+    console.print(f"[green]已删除 {len(targets)} 个会话。[/]")
+
+
 def _interactive_session_choice(
     manager: SessionManager,
     session: Session,
@@ -315,20 +400,23 @@ def _interactive_session_choice(
     _print_session_table(infos, session.key)
     # 提示用户输入：序号切换会话，输入 new 新建会话，回车取消
     choice = Prompt.ask(
-        "[dim]序号=切换 · new=新建 · 回车=取消[/]",
+        "[dim]序号=切换 · new=新建 · del N|N-M|all=删除 · 回车=取消[/]",
         default="",
         show_default=False,
     ).strip()
     if not choice:
-        # 取消
         return None
     if choice.lower() == "new":
-        # 选择新建会话
         return _apply_new_session(manager, session)
+    if choice.lower().startswith("del"):
+        rest = choice[3:].strip()
+        if rest:
+            _apply_session_batch_delete(manager, session, rest)
+        else:
+            console.print("[yellow]用法：del 3 / del 1,3,5 / del 2-5 / del all[/]")
+        return None
     if choice.isdigit():
-        # 输入为数字则切换到对应序号会话
         return _apply_session_pick(manager, session, int(choice))
-    # 输入内容无效时提示
     console.print("[yellow]无效输入。[/]")
     return None
 
@@ -360,15 +448,21 @@ def _handle_slash_session(
         # 即便序号无效，也视为已处理该命令，避免把 /session 当成普通消息发送
         return picked if picked is not None else (session, session.messages)
     if sub.lower() == "new":
-        # 如果参数为 new，则新建会话
         return _apply_new_session(manager, session)
+    if sub.lower().startswith("del"):
+        rest = sub[3:].strip()
+        if rest:
+            _apply_session_batch_delete(manager, session, rest)
+        else:
+            console.print("[yellow]用法：/session del 3 / del 1,3,5 / del 2-5 / del all[/]")
+        return (session, session.messages)
     if sub == "" or sub.lower() == "list":
         # 如果没有参数或参数为 list，则进入交互式选择会话
         choice = _interactive_session_choice(manager, session)
         # 交互里回车取消时，仍然算"已处理 /session"
         return choice if choice is not None else (session, session.messages)
     # 输入内容无效时，打印用法提示
-    console.print("[yellow]用法：[/][dim]/session[/] · [dim]/session list[/] · [dim]/session 3[/] · [dim]/session new[/]")
+    console.print("[yellow]用法：[/][dim]/session[/] · [dim]/session list[/] · [dim]/session 3[/] · [dim]/session new[/] · [dim]/session del 3|1,3-5|all[/]")
     return (session, session.messages)
 
 
