@@ -719,7 +719,7 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
                     tracker=tracker,
                 )
                 if tracker.request_count > 0:
-                    console.print(tracker.format_line())
+                    console.print("\n" + tracker.format_line())
             except KeyboardInterrupt:
                 console.print("[dim]⏹ Interrupted.[/]\n")
             except Exception as exc:
