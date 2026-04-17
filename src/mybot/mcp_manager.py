@@ -215,18 +215,34 @@ class MCPManager:
     async def _connect_one(
         self, name: str, cfg: MCPServerConfig, timeout: float = 15.0
     ) -> None:
-        """连接单个 MCP 服务器，带独立超时控制。"""
-        try:
-            connect_coro = (
-                self._connect_http(name, cfg)
-                if cfg.transport == "http" and cfg.url
-                else self._connect_stdio(name, cfg)
-            )
-            await asyncio.wait_for(connect_coro, timeout=timeout)
-        except asyncio.TimeoutError:
+        """连接单个 MCP 服务器，带独立超时控制。
+
+        使用 asyncio.wait 而非 asyncio.wait_for / anyio.move_on_after，
+        因为后两者超时时会取消任务/取消 cancel scope，与 mcp 内部的
+        anyio TaskGroup cancel scope 冲突，导致 RuntimeError。
+        asyncio.wait 不会取消未完成的任务，只是停止等待，
+        避免注入 CancelledError，从而不干扰 anyio 的 cancel scope 栈。
+        """
+        coro = (
+            self._connect_http(name, cfg)
+            if cfg.transport == "http" and cfg.url
+            else self._connect_stdio(name, cfg)
+        )
+        task = asyncio.create_task(coro)
+        done, pending = await asyncio.wait([task], timeout=timeout)
+
+        if pending:
             log.warning("MCP server '%s' 连接超时 (%ss)", name, timeout)
             self._server_status[name] = "timeout"
-        except Exception as exc:
+            task.add_done_callback(
+                lambda t: t.exception() if not t.cancelled() else None
+            )
+            return
+
+        exc = task.exception()
+        if exc is not None:
+            if isinstance(exc, (SystemExit, KeyboardInterrupt)):
+                raise exc
             log.warning("MCP server '%s' 连接失败: %s", name, exc)
             self._server_status[name] = "failed"
 
@@ -255,11 +271,17 @@ class MCPManager:
         # 进入上下文管理器并保持活跃
         cm = stdio_client(server_params)
         read_stream, write_stream = await cm.__aenter__()
+        session_cm: Any = None
         try:
             session_cm = ClientSession(read_stream, write_stream)
             session = await session_cm.__aenter__()
             await session.initialize()
-        except Exception:
+        except BaseException:
+            if session_cm is not None:
+                try:
+                    await session_cm.__aexit__(None, None, None)
+                except Exception:
+                    pass
             try:
                 await cm.__aexit__(None, None, None)
             except Exception:
@@ -283,11 +305,17 @@ class MCPManager:
 
         cm = streamablehttp_client(url=cfg.url)
         read_stream, write_stream, _ = await cm.__aenter__()
+        session_cm: Any = None
         try:
             session_cm = ClientSession(read_stream, write_stream)
             session = await session_cm.__aenter__()
             await session.initialize()
-        except Exception:
+        except BaseException:
+            if session_cm is not None:
+                try:
+                    await session_cm.__aexit__(None, None, None)
+                except Exception:
+                    pass
             try:
                 await cm.__aexit__(None, None, None)
             except Exception:
