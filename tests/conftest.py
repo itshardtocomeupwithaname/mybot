@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+
+from mybot.config import Settings
+
+
+@pytest.fixture
+def tmp_workdir(tmp_path: Path) -> Path:
+    workdir = tmp_path / "workspace"
+    workdir.mkdir()
+    return workdir
+
+
+@pytest.fixture
+def settings(tmp_workdir: Path) -> Settings:
+    return Settings(
+        workdir=tmp_workdir,
+        model_id="fake-model",
+        api_key="fake-key",
+        base_url=None,
+        token_threshold=1000,
+        keep_recent=1,
+        min_replace_len=5,
+        summarize_max_chars=5000,
+        summarize_tail_messages=2,
+        consolidated_prefix_max_chars=8000,
+        consolidate_min_tail_messages=1,
+        consolidate_max_rounds=4,
+        tool_result_max_chars=200,
+        log_level="INFO",
+        log_file=None,
+        stream_output=True,
+        mcp_servers={},
+        provider="anthropic",
+    )
+
+
+def text_response(text: str, *, input_tokens: int = 0, output_tokens: int = 0) -> LLMResponse:
+    return LLMResponse(
+        content=[TextBlock(text=text)],
+        stop_reason="end_turn",
+        usage=TokenUsage(input_tokens=input_tokens, output_tokens=output_tokens),
+    )
+
+
+def tool_response(tool_id: str, tool_name: str, tool_input: dict) -> LLMResponse:
+    return LLMResponse(
+        content=[ToolUseBlock(id=tool_id, name=tool_name, input=tool_input)],
+        stop_reason="tool_use",
+        usage=TokenUsage(),
+    )

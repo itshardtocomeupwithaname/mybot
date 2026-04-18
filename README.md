@@ -97,6 +97,16 @@ REPL 中：`**You ›**` 输入消息；`**q` / `exit` / `bye**` 或 **Ctrl+C** 
 
 ---
 
+## CI
+
+- 仓库已提供一个最小 **Gitee 流水线**配置：`**.gitee/workflows/python-ci.yml**`
+- 该流水线会在 `push` / `pull_request` 时使用 **Python 3.11** 执行：
+  - `python -m pip install -e . pytest`
+  - `python -m pytest tests`
+- 若你的 Gitee 实例使用的 runner 标签或 actions 兼容层与社区版不同，可在页面首次运行后按报错提示微调 `runs-on` 或 `uses` 版本。
+
+---
+
 ## 工具一览
 
 

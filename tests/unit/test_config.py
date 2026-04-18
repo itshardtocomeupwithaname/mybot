@@ -1,0 +1,123 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from mybot import config
+
+
+def test_ensure_config_file_creates_defaults(tmp_path: Path):
+    path = tmp_path / "config.json"
+
+    config.ensure_config_file(path)
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["provider"] == "anthropic"
+    assert data["stream_output"] is True
+
+
+def test_load_and_sync_config_keys_backfills_missing_values(tmp_path: Path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"model_id": "m", "api_key": "k"}), encoding="utf-8")
+
+    data = config.load_and_sync_config_keys(path)
+
+    assert data["model_id"] == "m"
+    assert data["provider"] == "anthropic"
+    persisted = json.loads(path.read_text(encoding="utf-8"))
+    assert "stream_output" in persisted
+
+
+def test_load_settings_parses_custom_values(tmp_path: Path, monkeypatch):
+    workdir = tmp_path / "wd"
+    log_path = tmp_path / "custom.log"
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                **config.default_config_data(),
+                "model_id": "gpt-4o-mini",
+                "api_key": "secret",
+                "provider": "openai",
+                "workdir": str(workdir),
+                "log_file": str(log_path),
+                "stream_output": "off",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    settings = config.load_settings(cfg)
+
+    assert settings.provider == "openai"
+    assert settings.workdir == workdir.resolve()
+    assert settings.log_file == log_path.resolve()
+    assert settings.stream_output is False
+
+
+def test_load_settings_uses_default_workdir_and_default_log_file(tmp_path: Path, monkeypatch):
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps({**config.default_config_data(), "model_id": "m", "api_key": "k"}),
+        encoding="utf-8",
+    )
+    default_wd = tmp_path / "default-workdir"
+    monkeypatch.setattr(config, "default_workdir", lambda: default_wd)
+
+    settings = config.load_settings(cfg)
+
+    assert settings.workdir == default_wd
+    assert settings.log_file == (default_wd / config.LOG_DIRNAME / f"{config.date.today().isoformat()}.log").resolve()
+
+
+def test_load_settings_rejects_invalid_provider(tmp_path: Path):
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps({**config.default_config_data(), "model_id": "m", "api_key": "k", "provider": "bad"}),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RuntimeError, match="不支持的 provider"):
+        config.load_settings(cfg)
+
+
+def test_system_prompt_includes_steering_user_profile_and_mcp(monkeypatch, tmp_path: Path):
+    settings = config.Settings(
+        workdir=tmp_path,
+        model_id="m",
+        api_key="k",
+        base_url=None,
+        token_threshold=1,
+        keep_recent=1,
+        min_replace_len=1,
+        summarize_max_chars=1,
+        summarize_tail_messages=1,
+        consolidated_prefix_max_chars=4096,
+        consolidate_min_tail_messages=1,
+        consolidate_max_rounds=1,
+        tool_result_max_chars=1024,
+        log_level="INFO",
+        log_file=None,
+        stream_output=True,
+        mcp_servers={},
+        provider="anthropic",
+    )
+
+    def fake_read(workdir: Path, name: str) -> str:
+        return {
+            "SOUL.md": "soul text",
+            "AGENTS.md": "agents text",
+            "TOOLS.md": "tools text",
+            "USER.md": "user prefers concise answers",
+        }[name]
+
+    monkeypatch.setattr(config, "read_steering_file", fake_read)
+    monkeypatch.setattr(config, "build_skills_summary", lambda workdir: "<skills></skills>")
+
+    prompt = config.system_prompt(settings, mcp_tools=[{"name": "mcp__demo", "description": "demo tool"}])
+
+    assert "# Steering" in prompt
+    assert "# User profile" in prompt
+    assert "user prefers concise answers" in prompt
+    assert "mcp__demo" in prompt
+    assert str(tmp_path.resolve()) in prompt

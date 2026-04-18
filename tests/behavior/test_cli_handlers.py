@@ -1,0 +1,61 @@
+from pathlib import Path
+
+from mybot import cli
+from mybot.session import Session, SessionInfo, SessionManager
+
+from tests.helpers import FakeLLMClient
+
+
+def test_handle_slash_session_new_returns_new_session(tmp_workdir):
+    manager = SessionManager(tmp_workdir)
+    session = Session.empty("current")
+
+    new_session, history = cli._handle_slash_session("/session new", manager, session)
+
+    assert new_session.key != "current"
+    assert history is new_session.messages
+    assert manager.path_for_key("current").exists()
+
+
+def test_handle_slash_session_digit_uses_picker(monkeypatch, tmp_workdir):
+    manager = SessionManager(tmp_workdir)
+    session = Session.empty("current")
+    target = Session.empty("picked")
+    monkeypatch.setattr(cli, "_apply_session_pick", lambda manager, session, n: (target, target.messages))
+
+    result = cli._handle_slash_session("/session 2", manager, session)
+
+    assert result == (target, target.messages)
+
+
+def test_handle_slash_compact_success_path(monkeypatch, settings):
+    session = Session.empty("chat-1")
+    session.messages = [{"role": "user", "content": "x"}, {"role": "assistant", "content": "y"}]
+    session.last_consolidated = 0
+    monkeypatch.setattr(cli, "_history_path_for_session", lambda settings, session: Path("history.md"))
+    monkeypatch.setattr(cli, "system_prompt", lambda settings, mcp_tools=None: "system")
+
+    def fake_prepare(session, **kwargs):
+        session.last_consolidated = 1
+
+    monkeypatch.setattr(cli, "_prepare_request_context", fake_prepare)
+
+    handled = cli._handle_slash_compact("/compact", session, settings, FakeLLMClient(), [], [])
+
+    assert handled is True
+    assert session.last_consolidated == 1
+
+
+def test_handle_slash_compact_failure_path(monkeypatch, settings):
+    session = Session.empty("chat-1")
+    monkeypatch.setattr(cli, "_history_path_for_session", lambda settings, session: Path("history.md"))
+    monkeypatch.setattr(cli, "system_prompt", lambda settings, mcp_tools=None: "system")
+    monkeypatch.setattr(cli, "_prepare_request_context", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("boom")))
+
+    handled = cli._handle_slash_compact("/compact", session, settings, FakeLLMClient(), [], [])
+
+    assert handled is True
+
+
+def test_handle_slash_mcp_with_no_manager_returns_true():
+    assert cli._handle_slash_mcp("/mcp", None) is True
