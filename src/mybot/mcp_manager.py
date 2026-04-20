@@ -19,6 +19,7 @@ from typing import Any, Callable
 log = logging.getLogger(__name__)
 
 _MCP_TOOL_PREFIX = "mcp__"
+_MCP_CONNECT_TIMEOUT_SECONDS = 30.0
 
 
 @dataclass
@@ -212,9 +213,7 @@ class MCPManager:
             tasks.append(self._connect_one(name, cfg))
         await asyncio.gather(*tasks)
 
-    async def _connect_one(
-        self, name: str, cfg: MCPServerConfig, timeout: float = 15.0
-    ) -> None:
+    async def _connect_one(self, name: str, cfg: MCPServerConfig) -> None:
         """连接单个 MCP 服务器，带独立超时控制。
 
         使用 asyncio.wait 而非 asyncio.wait_for / anyio.move_on_after，
@@ -229,10 +228,10 @@ class MCPManager:
             else self._connect_stdio(name, cfg)
         )
         task = asyncio.create_task(coro)
-        done, pending = await asyncio.wait([task], timeout=timeout)
+        done, pending = await asyncio.wait([task], timeout=_MCP_CONNECT_TIMEOUT_SECONDS)
 
         if pending:
-            log.warning("MCP server '%s' 连接超时 (%ss)", name, timeout)
+            log.warning("MCP server '%s' 连接超时 (%ss)", name, _MCP_CONNECT_TIMEOUT_SECONDS)
             self._server_status[name] = "timeout"
             task.add_done_callback(
                 lambda t: t.exception() if not t.cancelled() else None

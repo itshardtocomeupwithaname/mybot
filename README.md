@@ -75,6 +75,11 @@ pip install -e .
 - 系统提示末尾会出现 **`# Skills`** 段与 **XML** 索引（`name`、`description`、`location`、`available`）。**`location`** 始终为 `skills/<name>/SKILL.md`，请用 **`read_file`** 加载。
 - 可选 frontmatter 行：`**description:**` 一行摘要；`**requires_bins:**` 为空格或逗号分隔的可执行名（如 `git`）；本机 `PATH` 中缺任一命令时，该技能在索引里为 **`available="false"`**（提示词中会说明可用 apt/brew 等安装依赖）。
 
+### MCP（可选）
+
+- MCP 连接超时默认是 `30` 秒。
+- 如果你用的是 `npx -y ...` 这类 stdio MCP，首次启动可能要先下载 npm 包，冷启动通常明显慢于后续缓存命中；把默认超时从旧的 `15` 秒提高到 `30` 秒，就是为了解决这类“第一次失败、第二次成功”的情况。
+
 ### Steering 文件（可选但推荐）
 
 - 启动时会把包内模板同步到 `workdir` 根目录：`SOUL.md`、`AGENTS.md`、`TOOLS.md`、`USER.md`；只在文件缺失时复制，**不会覆盖**你已修改的版本。

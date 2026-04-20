@@ -368,11 +368,12 @@ def _anthropic_to_openai_messages(
                 asst_msg: dict[str, Any] = {"role": "assistant"}
                 if text_parts:
                     asst_msg["content"] = "\n".join(text_parts)
-                else:
-                    asst_msg["content"] = None
                 if tool_calls:
                     asst_msg["tool_calls"] = tool_calls
-                oai.append(asst_msg)
+                if "content" in asst_msg or "tool_calls" in asst_msg:
+                    oai.append(asst_msg)
+                else:
+                    log.warning("Skipping empty assistant message during OpenAI conversion")
             elif isinstance(content, str):
                 oai.append({"role": "assistant", "content": content})
             else:

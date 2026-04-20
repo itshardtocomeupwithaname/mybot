@@ -2,6 +2,7 @@ from mybot.agent import agent_loop
 from mybot.session import Session
 
 from tests.helpers import FakeLLMClient, text_response
+from mybot.llm.adapter import LLMResponse
 
 
 def test_agent_loop_handles_plain_text_reply(settings):
@@ -22,3 +23,22 @@ def test_agent_loop_handles_plain_text_reply(settings):
 
     assert session.messages[-1]["role"] == "assistant"
     assert session.messages[-1]["content"][0]["text"] == "hello from assistant"
+
+
+def test_agent_loop_skips_empty_assistant_reply(settings):
+    client = FakeLLMClient(responses=[LLMResponse(content=[], stop_reason="end_turn")])
+    session = Session.empty("chat-empty")
+    session.messages.append({"role": "user", "content": "hi"})
+
+    agent_loop(
+        session,
+        settings=settings,
+        client=client,
+        system="system",
+        tool_handlers={},
+        tools=[],
+        console=None,
+        tracker=None,
+    )
+
+    assert session.messages == [{"role": "user", "content": "hi"}]

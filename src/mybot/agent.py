@@ -299,6 +299,7 @@ def agent_loop(
 
     while True:
         thinking_holder: list = [None]
+        interrupted = False
         if console is not None:
             thinking_holder[0] = console.status(
                 "[dim]mybot is thinking...[/dim]",
@@ -333,6 +334,7 @@ def agent_loop(
                     thinking_holder=thinking_holder,
                 )
             except KeyboardInterrupt:
+                interrupted = True
                 if console is not None:
                     console.print("[dim]⏹ Interrupted before streaming started.[/]\n")
                 response = LLMResponse(content=[], stop_reason="end_turn")
@@ -406,7 +408,10 @@ def agent_loop(
                 thinking_holder[0] = None
         if tracker is not None:
             tracker.add(response.usage)
-        messages.append({"role": "assistant", "content": [b.to_dict() for b in response.content]})
+        if response.content:
+            messages.append({"role": "assistant", "content": [b.to_dict() for b in response.content]})
+        elif not interrupted:
+            log.warning("Skipping empty assistant response in session history")
 
         if response.stop_reason != "tool_use":
             return

@@ -1,4 +1,5 @@
 from mybot.agent import build_api_messages
+from mybot.llm.adapter import _anthropic_to_openai_messages
 from mybot.session import METADATA_CONSOLIDATED_PREFIX, Session
 
 
@@ -27,3 +28,18 @@ def test_build_api_messages_with_consolidated_prefix_inserts_bridge():
     assert result[1]["role"] == "assistant"
     assert "recent conversation" in result[1]["content"]
     assert result[2] == {"role": "user", "content": "new"}
+
+
+def test_openai_message_conversion_skips_empty_assistant_message():
+    result = _anthropic_to_openai_messages(
+        "system",
+        [
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": []},
+        ],
+    )
+
+    assert result == [
+        {"role": "system", "content": "system"},
+        {"role": "user", "content": "hello"},
+    ]
