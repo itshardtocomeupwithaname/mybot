@@ -110,6 +110,41 @@ REPL 中：`**You ›**` 输入消息；`**q` / `exit` / `bye**` 或 **Ctrl+C** 
 | `web_fetch`  | 抓取 URL 正文为 Markdown      |
 | `compact`    | 请求宿主对历史做与 auto 相同流水线摘要   |
 
+---
+
+## Agent Eval
+
+- 仓库提供了一个最小任务评测集：`eval/tasks.json`
+- 评测入口：`python -m mybot.eval_runner`
+- 默认会在仓库根目录作为 `workdir` 运行，并输出结果到：`eval/results/latest.json` 和 `eval/results/latest.md`
+
+示例：
+
+```bash
+python -m mybot.eval_runner
+python -m mybot.eval_runner --task-id project_task_board
+python -m mybot.eval_runner --workdir .
+```
+
+当前评测集只关注更真实的 **project-build** 能力：
+
+- 给 agent 一个独立小项目目录和 `SPEC.md`
+- 让它自己读规格、创建代码、完成实现
+- 再由 eval runner 自动执行命令验证“能运行、不报错、输出符合预期”
+
+当前内置两个更高复杂度的 benchmark：
+
+- `project_task_board`：从零完成一个多文件任务看板 Web App，必须包含后端、模板、静态资源、持久化层
+- `project_inventory_fixup`：接手一个已有多模块库存服务，修复 bug 并补完缺失接口，再通过 smoke 测试
+- `project_issue_tracker_fullstack`：从零完成一个更复杂的多文件 Issue Tracker，全量覆盖 create/search/filter/update/close/reopen/delete 业务链路
+
+每个项目任务会记录：
+
+- 最终答案
+- 工具调用轨迹
+- request 数、token、耗时
+- 自动判分结果
+
 
 路径类工具限制在 `**workdir**` 内解析，禁止用 `..` 越界。
 

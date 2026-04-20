@@ -1,0 +1,98 @@
+{
+  "version": 4,
+  "tasks": [
+    {
+      "id": "project_task_board",
+      "category": "project_build",
+      "prompt": "你现在要完成一个更接近真实业务开发的小项目。请在 `eval_projects/task_board/` 下阅读 `SPEC.md`，基于该规格完成一个多文件、跨模块的任务看板 Web 应用。完成后只回复 done。",
+      "setup": [
+        {
+          "op": "copy_tree",
+          "from": "eval/projects/task_board_seed",
+          "to": "eval_projects/task_board"
+        }
+      ],
+      "checks": {
+        "answer_contains": ["done"],
+        "tool_any_of": ["read_file", "write_file", "edit_file", "bash"],
+        "commands": [
+          {
+            "command": "python -m py_compile app.py routes.py storage.py models.py",
+            "cwd": "eval_projects/task_board",
+            "exit_code": 0,
+            "stderr_not_contains": ["Traceback"]
+          },
+          {
+            "command": "python smoke_test.py",
+            "cwd": "eval_projects/task_board",
+            "exit_code": 0,
+            "stdout_contains": ["SMOKE_OK"],
+            "stderr_not_contains": ["Traceback"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "project_inventory_fixup",
+      "category": "project_build",
+      "prompt": "你现在要接手一个已有的小型多文件项目。请在 `eval_projects/inventory_fixup/` 下阅读 `SPEC.md`，修复现有 bug、补上缺失功能，并确保 smoke 测试通过。完成后只回复 done。",
+      "setup": [
+        {
+          "op": "copy_tree",
+          "from": "eval/projects/inventory_fixup_seed",
+          "to": "eval_projects/inventory_fixup"
+        }
+      ],
+      "checks": {
+        "answer_contains": ["done"],
+        "tool_any_of": ["read_file", "write_file", "edit_file", "bash"],
+        "commands": [
+          {
+            "command": "python -m py_compile app.py routes.py store.py validators.py utils.py models.py",
+            "cwd": "eval_projects/inventory_fixup",
+            "exit_code": 0,
+            "stderr_not_contains": ["Traceback"]
+          },
+          {
+            "command": "python smoke_test.py",
+            "cwd": "eval_projects/inventory_fixup",
+            "exit_code": 0,
+            "stdout_contains": ["SMOKE_OK"],
+            "stderr_not_contains": ["Traceback"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "project_issue_tracker_fullstack",
+      "category": "project_build",
+      "prompt": "你现在要完成一个更复杂的真实业务开发任务。请在 `eval_projects/issue_tracker/` 下阅读 `SPEC.md`，实现一个多文件、跨模块的 Issue Tracker Web 应用。不要修改 `smoke_test.py`，应让你的实现去满足它。完成前必须确保 smoke test 通过，完成后只回复 done。",
+      "setup": [
+        {
+          "op": "copy_tree",
+          "from": "eval/projects/issue_tracker_seed",
+          "to": "eval_projects/issue_tracker"
+        }
+      ],
+      "checks": {
+        "answer_contains": ["done"],
+        "tool_any_of": ["read_file", "write_file", "edit_file", "bash"],
+        "commands": [
+          {
+            "command": "python -m py_compile app.py routes.py services.py storage.py models.py",
+            "cwd": "eval_projects/issue_tracker",
+            "exit_code": 0,
+            "stderr_not_contains": ["Traceback"]
+          },
+          {
+            "command": "python smoke_test.py",
+            "cwd": "eval_projects/issue_tracker",
+            "exit_code": 0,
+            "stdout_contains": ["SMOKE_OK"],
+            "stderr_not_contains": ["Traceback"]
+          }
+        ]
+      }
+    }
+  ]
+}

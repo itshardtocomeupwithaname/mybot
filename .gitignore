@@ -11,3 +11,5 @@ build/
 .worktrees/
 docs/superpowers/
 .playwright-mcp/
+eval_projects/
+eval/results/
