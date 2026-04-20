@@ -117,6 +117,31 @@
 
 ---
 
+### `Ctrl+C` 中断后，后续对话可能直接报 OpenAI 400
+
+- **日期**：2026-04-20
+- **现象**：用户在 REPL 中按 **`Ctrl+C`** 中断一轮生成后，下一次继续聊天可能直接失败，报错类似：`messages[168] assistant must provide content, reasoning_content or tool_calls`。
+- **背景**：常见于模型尚未真正开始输出文本时就中断，终端会出现 **`Interrupted before streaming started`**；之后同一会话继续提问即可复现。
+- **原因**：中断路径会构造一个 **空的 assistant 响应**（`content=[]`），旧逻辑仍把它写入 `session.messages`。后续 OpenAI 适配层把这条消息转换成 **`{"role": "assistant", "content": null}`** 一类非法请求体，而 OpenAI 要求 assistant 消息至少包含 `content`、`reasoning_content` 或 `tool_calls` 之一，因此直接返回 400。
+- **解决**：
+  1. 在 [`agent.py`](../src/mybot/agent.py) 中，若本轮 `response.content` 为空，则**不要写入** assistant 历史。
+  2. 在 [`llm/adapter.py`](../src/mybot/llm/adapter.py) 的 **`_anthropic_to_openai_messages()`** 中，遇到既无文本也无工具调用的 assistant 消息时**直接跳过**，避免生成非法 OpenAI message。
+  3. 对“用户主动中断”这种空响应不再打 warning，避免每次 `Ctrl+C` 都出现误导性日志。
+- **相关文件**：[`src/mybot/agent.py`](../src/mybot/agent.py)、[`src/mybot/llm/adapter.py`](../src/mybot/llm/adapter.py)
+
+---
+
+### MCP 首次冷启动常失败，第二次重试却成功
+
+- **日期**：2026-04-20
+- **现象**：配置 MCP 后，首次启动 REPL 经常看到 MCP 连接失败；不改配置直接再启动一次，又能正常连上。
+- **背景**：主要出现在使用 **`npx -y ...`** 启动的 stdio MCP server（如官方 filesystem server）时。首次运行需要下载 npm 包，后续运行命中本地缓存。
+- **原因**：旧逻辑在 [`mcp_manager.py`](../src/mybot/mcp_manager.py) 中把单个 MCP 连接超时写死为 **15 秒**。`npx` 冷启动常常超过这个阈值，导致第一次被判定为 timeout；第二次因依赖已缓存在 npm cache 中，启动只需几秒，所以表面上表现为“第一次失败、第二次成功”。
+- **解决**：把 MCP 连接默认超时提高到 **30 秒**，覆盖大多数 `npx` 冷启动场景；README 也补充说明该现象与 npm 首次下载缓存有关，而不是单纯网络偶发抖动。
+- **相关文件**：[`src/mybot/mcp_manager.py`](../src/mybot/mcp_manager.py)、[`README.md`](../README.md)
+
+---
+
 ### 模板（复制后填写）
 
 - **日期**：
