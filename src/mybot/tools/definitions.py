@@ -13,7 +13,7 @@ from typing import Any, Callable
 from mybot.config import Settings
 from mybot.llm.adapter import LLMClient
 from mybot.subagent import SubagentManager
-from mybot.tools.filesystem import run_edit, run_read, run_write
+from mybot.tools.filesystem import run_read, run_replace_in_file, run_write
 from mybot.tools.shell import run_bash
 from mybot.tools.search import run_glob, run_grep
 from mybot.tools.web import run_web_fetch, run_web_search
@@ -57,12 +57,20 @@ TOOLS: list[dict[str, Any]] = [
     
     {
         "name": "read_file",
-        "description": "Read file contents.",  # 读取文件内容
+        "description": "Read a file with optional line window and line numbers.",  # 读取文件内容
         "input_schema": {
             "type": "object",
             "properties": {
                 "path": {"type": "string"},
+                "offset": {
+                    "type": "integer",
+                    "description": "1-based starting line number (default 1)",
+                },
                 "limit": {"type": "integer"},
+                "show_line_numbers": {
+                    "type": "boolean",
+                    "description": "Whether to prefix each returned line with its line number",
+                },
             },
             "required": ["path"],
         },
@@ -80,14 +88,22 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
-        "name": "edit_file",
-        "description": "Replace exact text in file.",  # 查找文件内容并替换
+        "name": "replace_in_file",
+        "description": "Replace exact text in a file with strict match-count checks.",
         "input_schema": {
             "type": "object",
             "properties": {
                 "path": {"type": "string"},
                 "old_text": {"type": "string"},
                 "new_text": {"type": "string"},
+                "expected_count": {
+                    "type": "integer",
+                    "description": "Require exactly this many matches before replacing",
+                },
+                "replace_all": {
+                    "type": "boolean",
+                    "description": "Replace every match instead of a single match",
+                },
             },
             "required": ["path", "old_text", "new_text"],
         },
@@ -101,6 +117,18 @@ TOOLS: list[dict[str, Any]] = [
                 "pattern": {
                     "type": "string",
                     "description": "Glob pattern, e.g. '**/*.py', 'src/**/*.json'",
+                },
+                "path": {
+                    "type": "string",
+                    "description": "Optional subdirectory under workspace to search from",
+                },
+                "max_results": {
+                    "type": "integer",
+                    "description": "Maximum paths to return",
+                },
+                "include_dirs": {
+                    "type": "boolean",
+                    "description": "Whether directory matches should be included",
                 },
             },
             "required": ["pattern"],
@@ -116,9 +144,25 @@ TOOLS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "Regex pattern to search for",
                 },
-                "glob_filter": {
+                "path": {
                     "type": "string",
-                    "description": "Optional file type filter, e.g. '*.py'",
+                    "description": "Optional subdirectory under workspace to search from",
+                },
+                "include": {
+                    "type": "string",
+                    "description": "Optional include glob filter, e.g. '*.py'",
+                },
+                "exclude": {
+                    "type": "string",
+                    "description": "Optional exclude glob filter",
+                },
+                "case_sensitive": {
+                    "type": "boolean",
+                    "description": "Whether the regex search is case-sensitive",
+                },
+                "max_matches": {
+                    "type": "integer",
+                    "description": "Maximum number of matching lines to return",
                 },
                 "context": {
                     "type": "integer",
@@ -212,25 +256,64 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
     def bash_handler(command: str, background: bool = False, name: str | None = None, **_kw) -> str:
         return run_bash(command, wd, background=background, name=name)
 
-    def read_file_handler(path: str, limit: int | None = None, **_kw) -> str:
-        return run_read(path, wd, limit)
+    def read_file_handler(
+        path: str,
+        limit: int | None = None,
+        offset: int = 1,
+        show_line_numbers: bool = True,
+        **_kw,
+    ) -> str:
+        return run_read(path, wd, limit=limit, offset=offset, show_line_numbers=show_line_numbers)
 
     def write_file_handler(path: str, content: str, **_kw) -> str:
         return run_write(path, content, wd)
 
-    def edit_file_handler(path: str, old_text: str, new_text: str, **_kw) -> str:
-        return run_edit(path, old_text, new_text, wd)
+    def replace_in_file_handler(
+        path: str,
+        old_text: str,
+        new_text: str,
+        expected_count: int | None = None,
+        replace_all: bool = False,
+        **_kw,
+    ) -> str:
+        return run_replace_in_file(
+            path,
+            old_text,
+            new_text,
+            wd,
+            expected_count=expected_count,
+            replace_all=replace_all,
+        )
 
-    def glob_handler(pattern: str, **_kw) -> str:
-        return run_glob(pattern, wd)
+    def glob_handler(
+        pattern: str,
+        path: str = ".",
+        max_results: int = 200,
+        include_dirs: bool = False,
+        **_kw,
+    ) -> str:
+        return run_glob(pattern, wd, path=path, max_results=max_results, include_dirs=include_dirs)
 
     def grep_handler(
         pattern: str,
-        glob_filter: str | None = None,
+        path: str = ".",
+        include: str | None = None,
+        exclude: str | None = None,
+        case_sensitive: bool = False,
+        max_matches: int = 200,
         context: int = 0,
         **_kw,
     ) -> str:
-        return run_grep(pattern, wd, glob_filter=glob_filter, context=context)
+        return run_grep(
+            pattern,
+            wd,
+            path=path,
+            include=include,
+            exclude=exclude,
+            case_sensitive=case_sensitive,
+            max_matches=max_matches,
+            context=context,
+        )
 
     def web_search_handler(
         query: str, max_results: int | None = None, **_kw: Any
@@ -244,7 +327,7 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
         "bash": bash_handler,
         "read_file": read_file_handler,
         "write_file": write_file_handler,
-        "edit_file": edit_file_handler,
+        "replace_in_file": replace_in_file_handler,
         "glob": glob_handler,
         "grep": grep_handler,
         "web_search": web_search_handler,

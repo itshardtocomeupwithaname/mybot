@@ -14,10 +14,11 @@ Schemas are supplied by the host for `messages` tool use. This file documents no
 - **Blocking**: commands containing dangerous **substrings** may be rejected (for example `rm -rf /`, `sudo`, `shutdown`, `reboot`, redirect to `/dev/`). This is not a full shell audit, so stay cautious.
 - **Best use**: foreground for short-lived commands (tests, builds, inspection); background for dev servers, watchers, and other long-running processes.
 
-## `read_file` / `write_file` / `edit_file`
+## `glob` / `grep` / `read_file` / `write_file` / `replace_in_file`
 
 - Paths resolve under **workdir** only; traversal (`..`) is rejected.
-- Use `read_file` before `edit_file` when replacing text.
+- Use `glob` or `grep` to locate the target first, then `read_file` to inspect context.
+- `replace_in_file` is strict by default: if the text matches zero or multiple times, it fails unless you set `expected_count` or `replace_all=true`.
 
 ## `web_search` / `web_fetch`
 

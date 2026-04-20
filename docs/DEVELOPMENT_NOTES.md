@@ -112,7 +112,7 @@
 - **原因**：大模型无独立长期记忆；跨会话共性只能来自 **workdir 内可读文件** 或 **每轮显式注入 system**。此前若未约定「写哪里、谁来维护」，模型不会稳定地把偏好落到磁盘，新会话也读不到。
 - **解决**：在 **系统提示词** 中固定两件事（由 [`config.py`](../src/mybot/config.py) 的 **`system_prompt()`** 拼接）：
   1. **`USER.md`**：非空时通过 **`_user_profile_block()`** 注入 **「User profile」** 节，把 workdir 根目录下该文件全文并入 **system**，使**任意会话**只要加载同一 workdir 就能看到同一份长期说明。
-  2. **维护规则**：通过 **`_user_profile_maintain_block()`** 写明 **`USER.md`** 绝对路径，要求模型在用户透露**可持续**的画像信息时，用 **`read_file` / `edit_file`（或 `write_file`）** 做**小步更新**；避免把聊天流水写入文件，也不要每条用户消息都改。首次同步的模板见 [`templates/USER.md`](../src/mybot/templates/USER.md)（由 steering 同步到 workdir）。
+  2. **维护规则**：通过 **`_user_profile_maintain_block()`** 写明 **`USER.md`** 绝对路径，要求模型在用户透露**可持续**的画像信息时，用 **`read_file` / `replace_in_file`（或 `write_file`）** 做**小步更新**；避免把聊天流水写入文件，也不要每条用户消息都改。首次同步的模板见 [`templates/USER.md`](../src/mybot/templates/USER.md)（由 steering 同步到 workdir）。
 - **相关文件**：[`src/mybot/config.py`](../src/mybot/config.py)（`_user_profile_block`、`_user_profile_maintain_block`、`system_prompt`）、[`src/mybot/templates/USER.md`](../src/mybot/templates/USER.md)
 
 ---

@@ -14,7 +14,7 @@
       ],
       "checks": {
         "answer_contains": ["done"],
-        "tool_any_of": ["read_file", "write_file", "edit_file", "bash"],
+        "tool_any_of": ["read_file", "write_file", "replace_in_file", "bash"],
         "commands": [
           {
             "command": "python -m py_compile app.py routes.py storage.py models.py",
@@ -45,7 +45,7 @@
       ],
       "checks": {
         "answer_contains": ["done"],
-        "tool_any_of": ["read_file", "write_file", "edit_file", "bash"],
+        "tool_any_of": ["read_file", "write_file", "replace_in_file", "bash"],
         "commands": [
           {
             "command": "python -m py_compile app.py routes.py store.py validators.py utils.py models.py",
@@ -76,7 +76,7 @@
       ],
       "checks": {
         "answer_contains": ["done"],
-        "tool_any_of": ["read_file", "write_file", "edit_file", "bash"],
+        "tool_any_of": ["read_file", "write_file", "replace_in_file", "bash"],
         "commands": [
           {
             "command": "python -m py_compile app.py routes.py services.py storage.py models.py",

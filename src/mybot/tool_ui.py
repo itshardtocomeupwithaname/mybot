@@ -74,9 +74,9 @@ def summarize_tool_output(
         path = str(tool_input.get("path") or "<unknown>")
         return f"wrote {path}"
 
-    if tool_name == "edit_file":
+    if tool_name == "replace_in_file":
         path = str(tool_input.get("path") or "<unknown>")
-        return f"updated {path}"
+        return f"updated {path} · {_collapse_text(output)}"
 
     if tool_name == "web_fetch":
         url = str(tool_input.get("url") or "<unknown>")

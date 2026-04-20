@@ -10,11 +10,12 @@
 | 模块        | 说明                                                                                                               |
 | --------- | ---------------------------------------------------------------------------------------------------------------- |
 | **Agent** | `messages.stream` 流式生成；`stop_reason == tool_use` 时执行工具并续写，直至普通文本结束。                                              |
-| **工具**    | 在 `workdir` 沙箱内：`bash`、`read_file`、`write_file`、`edit_file`；联网：`web_search`（ddgs）、`web_fetch`；以及 `compact` 手动压缩。 |
+| **工具**    | 在 `workdir` 沙箱内：`bash`、`glob`、`grep`、`read_file`、`write_file`、`replace_in_file`；联网：`web_search`（ddgs）、`web_fetch`；以及 `compact` 手动压缩。 |
 | **压缩**    | **micro**：较早 `tool_result` 占位；**auto**：`input_tokens` 超阈值时摘要老历史并追加到 `workdir/history/*.md`；**manual**：模型调用 `compact`。         |
 | **CLI**   | Typer（`-h` / `--help`、`--config`）；Rich（横幅、`You ›` / `Assistant ›` 风格、非流式 Markdown 面板）。                           |
 | **配置**    | 默认 `~/.mybot/config.json`，缺失键自动补全；系统提示含主机本地时间与工作区说明（英文）。                                                         |
 | **Skills** | 工作区 `workdir/skills/<name>/SKILL.md` 与包内置 `bundled_skills`；系统提示中以 XML 列出，模型用 **`read_file`** 读取全文。 |
+| **Steering** | 启动时会向 `workdir` 同步 `SOUL.md`、`AGENTS.md`、`TOOLS.md`、`USER.md` 模板；系统提示会读取这些文件作为长期行为约束。 |
 
 
 ---
@@ -74,6 +75,13 @@ pip install -e .
 - 系统提示末尾会出现 **`# Skills`** 段与 **XML** 索引（`name`、`description`、`location`、`available`）。**`location`** 始终为 `skills/<name>/SKILL.md`，请用 **`read_file`** 加载。
 - 可选 frontmatter 行：`**description:**` 一行摘要；`**requires_bins:**` 为空格或逗号分隔的可执行名（如 `git`）；本机 `PATH` 中缺任一命令时，该技能在索引里为 **`available="false"`**（提示词中会说明可用 apt/brew 等安装依赖）。
 
+### Steering 文件（可选但推荐）
+
+- 启动时会把包内模板同步到 `workdir` 根目录：`SOUL.md`、`AGENTS.md`、`TOOLS.md`、`USER.md`；只在文件缺失时复制，**不会覆盖**你已修改的版本。
+- `system_prompt()` 每轮都会读取这些 steering 文件，并把内容拼进系统提示，用于定义 agent 的长期行为边界、工具约束和用户长期偏好。
+- 一般用途可这样理解：`SOUL.md` 管整体角色，`AGENTS.md` 管 agent 工作方式，`TOOLS.md` 管工具使用规则，`USER.md` 管跨会话保留的用户画像。
+- 仓库根目录的 `AGENT.md` 是给开发者或代码代理快速了解本项目用的摘要文档，不参与运行时 steering 注入；运行时读取的是 `workdir/AGENTS.md`。
+
 ### 日志行为简述
 
 - **控制台**：固定 **WARNING 及以上**（与 `log_level` 解耦，避免刷屏）。
@@ -103,9 +111,11 @@ REPL 中：`**You ›**` 输入消息；`**q` / `exit` / `bye**` 或 **Ctrl+C** 
 | 工具           | 作用                       |
 | ------------ | ------------------------ |
 | `bash`       | 在 `workdir` 下执行 shell 命令 |
-| `read_file`  | 读文件（可选 `limit` 行数）       |
+| `glob`       | 按路径模式搜索文件               |
+| `grep`       | 按正则搜索文件内容               |
+| `read_file`  | 按窗口读文件，可带行号            |
 | `write_file` | 写入或覆盖文件                  |
-| `edit_file`  | 精确字符串替换                  |
+| `replace_in_file` | 严格精确字符串替换             |
 | `web_search` | DuckDuckGo 文本搜索（`ddgs`）  |
 | `web_fetch`  | 抓取 URL 正文为 Markdown      |
 | `compact`    | 请求宿主对历史做与 auto 相同流水线摘要   |
@@ -164,6 +174,7 @@ python -m mybot.eval_runner --workdir .
 
 ```text
 mybot/
+├── AGENT.md             # 仓库协作文档，帮助开发者/agent 快速理解项目
 ├── config.example.json
 ├── docs/
 │   └── DEVELOPMENT_NOTES.md
@@ -177,6 +188,8 @@ mybot/
     ├── llm/client.py      # Anthropic 客户端
     ├── compaction/        # estimate, micro, auto
     ├── skills_loader.py   # 技能发现、XML 摘要、同步到工作区
+    ├── steering_sync.py   # steering 模板同步与读取
+    ├── templates/         # SOUL/AGENTS/TOOLS/USER 模板
     └── tools/             # shell, filesystem, web, definitions
 ```
 
@@ -210,6 +223,16 @@ flowchart TD
 - **联网能力**依赖 `**ddgs`** 与目标站点可达性；部分网络环境下搜索/抓取可能失败或超时，属环境与引擎限制。
 - **系统时间**：`system_prompt` 内注入主机本地时间；CLI **每轮用户输入**前重建 system，避免长会话时间陈旧（见 `**docs/DEVELOPMENT_NOTES.md`**）。
 - **UTF-8**：推荐终端使用 UTF-8（如 Windows Terminal + 代码页 65001），以正确显示欢迎横幅与 Rich 符号。
+
+---
+
+## 开发者说明
+
+- 先看仓库根目录 `AGENT.md`，再结合 `README.md` 和 `docs/DEVELOPMENT_NOTES.md` 理解实现和历史决策。
+- 若改动提示词、技能或长期记忆相关逻辑，优先检查 `src/mybot/config.py`、`src/mybot/skills_loader.py`、`src/mybot/steering_sync.py` 与 `src/mybot/templates/`。
+- 若改动文件系统工具，确保继续满足 `workdir` 沙箱约束，不允许通过 `..` 越界。
+- 代码修改优先遵循 `glob` / `grep` -> `read_file` -> `replace_in_file` 的链路，避免在未读上下文时直接替换文本。
+- 当前仓库没有完整 CI；提交较大改动前，至少本地执行一次 `mybot -h`、`mybot init -h` 或对应的入口命令做基本 smoke test。
 
 ---
 

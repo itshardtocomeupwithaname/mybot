@@ -121,3 +121,5 @@ def test_system_prompt_includes_steering_user_profile_and_mcp(monkeypatch, tmp_p
     assert "user prefers concise answers" in prompt
     assert "mcp__demo" in prompt
     assert str(tmp_path.resolve()) in prompt
+    assert "replace_in_file" in prompt
+    assert "edit_file" not in prompt
