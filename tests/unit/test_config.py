@@ -14,6 +14,7 @@ def test_ensure_config_file_creates_defaults(tmp_path: Path):
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["provider"] == "anthropic"
     assert data["stream_output"] is True
+    assert data["web_search_provider"] == "auto"
 
 
 def test_load_and_sync_config_keys_backfills_missing_values(tmp_path: Path):
@@ -42,6 +43,9 @@ def test_load_settings_parses_custom_values(tmp_path: Path, monkeypatch):
                 "workdir": str(workdir),
                 "log_file": str(log_path),
                 "stream_output": "off",
+                "web_search_provider": "tavily",
+                "tavily_api_key": "tvly-test",
+                "web_search_timeout": 7,
             }
         ),
         encoding="utf-8",
@@ -53,6 +57,9 @@ def test_load_settings_parses_custom_values(tmp_path: Path, monkeypatch):
     assert settings.workdir == workdir.resolve()
     assert settings.log_file == log_path.resolve()
     assert settings.stream_output is False
+    assert settings.web_search_provider == "tavily"
+    assert settings.tavily_api_key == "tvly-test"
+    assert settings.web_search_timeout == 7
 
 
 def test_load_settings_uses_default_workdir_and_default_log_file(tmp_path: Path, monkeypatch):
@@ -81,6 +88,24 @@ def test_load_settings_rejects_invalid_provider(tmp_path: Path):
         config.load_settings(cfg)
 
 
+def test_load_settings_rejects_invalid_web_search_provider(tmp_path: Path):
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                **config.default_config_data(),
+                "model_id": "m",
+                "api_key": "k",
+                "web_search_provider": "bad",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RuntimeError, match="不支持的 web_search_provider"):
+        config.load_settings(cfg)
+
+
 def test_system_prompt_includes_steering_user_profile_and_mcp(monkeypatch, tmp_path: Path):
     settings = config.Settings(
         workdir=tmp_path,
@@ -99,6 +124,9 @@ def test_system_prompt_includes_steering_user_profile_and_mcp(monkeypatch, tmp_p
         log_level="INFO",
         log_file=None,
         stream_output=True,
+        web_search_provider="auto",
+        tavily_api_key="",
+        web_search_timeout=10,
         mcp_servers={},
         provider="anthropic",
     )

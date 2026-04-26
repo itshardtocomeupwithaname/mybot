@@ -16,6 +16,9 @@
   "log_level": "INFO",
   "log_file": "",
   "stream_output": true,
+  "web_search_provider": "auto",
+  "tavily_api_key": "",
+  "web_search_timeout": 10,
   "mcp_servers": {
     "_comment": "MCP 服务器配置示例（删除 _comment 键后使用）",
     "example_stdio": {

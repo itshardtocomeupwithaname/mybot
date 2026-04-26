@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from mybot.tools.filesystem import run_read, run_replace_in_file, run_write
+from mybot.tools.patch import run_apply_patch
 
 
 def test_run_write_and_read_round_trip(tmp_workdir: Path):
@@ -75,3 +76,63 @@ def test_run_replace_in_file_returns_error_when_text_missing(tmp_workdir: Path):
     result = run_replace_in_file("edit.txt", "missing", "baz", tmp_workdir)
 
     assert result == "Error: Text not found in edit.txt"
+
+
+def test_run_apply_patch_adds_file(tmp_workdir: Path):
+    result = run_apply_patch(
+        """*** Begin Patch
+*** Add File: notes/new.txt
++hello
++world
+*** End Patch""",
+        tmp_workdir,
+    )
+
+    assert result == "Applied patch:\n- added notes/new.txt"
+    assert (tmp_workdir / "notes" / "new.txt").read_text(encoding="utf-8") == "hello\nworld\n"
+
+
+def test_run_apply_patch_updates_file(tmp_workdir: Path):
+    run_write("app.py", "def greet():\n    return 'hi'\n", tmp_workdir)
+
+    result = run_apply_patch(
+        """*** Begin Patch
+*** Update File: app.py
+@@
+ def greet():
+-    return 'hi'
++    return 'hello'
+*** End Patch""",
+        tmp_workdir,
+    )
+
+    assert result == "Applied patch:\n- updated app.py"
+    assert (tmp_workdir / "app.py").read_text(encoding="utf-8") == "def greet():\n    return 'hello'\n"
+
+
+def test_run_apply_patch_rejects_workspace_escape(tmp_workdir: Path):
+    result = run_apply_patch(
+        """*** Begin Patch
+*** Add File: ../escape.txt
++bad
+*** End Patch""",
+        tmp_workdir,
+    )
+
+    assert result == "Error: Path escapes workspace: ../escape.txt"
+
+
+def test_run_apply_patch_reports_missing_context(tmp_workdir: Path):
+    run_write("app.py", "print('ok')\n", tmp_workdir)
+
+    result = run_apply_patch(
+        """*** Begin Patch
+*** Update File: app.py
+@@
+-print('missing')
++print('fixed')
+*** End Patch""",
+        tmp_workdir,
+    )
+
+    assert result == "Error: Hunk context not found in app.py"

@@ -27,9 +27,11 @@ def test_build_tool_registry_includes_subagent_and_compact(monkeypatch, settings
     handlers, tools = definitions.build_tool_registry(settings, FakeLLMClient())
 
     assert "compact" in handlers
+    assert "apply_patch" in handlers
     assert "run_subagent" in handlers
     assert handlers["run_subagent"](task="scan") == "subagent:scan"
     assert any(tool["name"] == "run_subagent" for tool in tools)
+    assert any(tool["name"] == "apply_patch" for tool in tools)
     child_tool_names = [tool["name"] for tool in DummySubagentManager.last_init["child_tools"]]
     assert "compact" not in child_tool_names
     assert "run_subagent" not in child_tool_names

@@ -283,6 +283,14 @@ def _consume_assistant_stream(
             thinking_holder[0] = None
 
 
+def _response_text(response: LLMResponse) -> str:
+    parts: list[str] = []
+    for block in response.content:
+        if getattr(block, "type", None) == "text":
+            parts.append(getattr(block, "text", ""))
+    return "".join(parts)
+
+
 def agent_loop(
     session: Session,
     *,
@@ -416,6 +424,13 @@ def agent_loop(
         if response.stop_reason != "tool_use":
             return
 
+        streamed_text = _response_text(response)
+        if settings.stream_output and streamed_text and not streamed_text.endswith(("\n", "\r")):
+            if console is not None:
+                console.print()
+            else:
+                print()
+
         results: list = []
         manual_compact = False
         for block in response.content:
@@ -436,8 +451,12 @@ def agent_loop(
                     try:
                         if handler:
                             output = handler(**block.input)
-                            status = "success"
-                            error_message = None
+                            if str(output).startswith("Error:"):
+                                status = "error"
+                                error_message = str(output)
+                            else:
+                                status = "success"
+                                error_message = None
                         else:
                             output = f"Unknown tool: {block.name}"
                             status = "error"

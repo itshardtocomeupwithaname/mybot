@@ -14,6 +14,7 @@ from mybot.config import Settings
 from mybot.llm.adapter import LLMClient
 from mybot.subagent import SubagentManager
 from mybot.tools.filesystem import run_read, run_replace_in_file, run_write
+from mybot.tools.patch import run_apply_patch
 from mybot.tools.shell import run_bash
 from mybot.tools.search import run_glob, run_grep
 from mybot.tools.web import run_web_fetch, run_web_search
@@ -109,6 +110,23 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "apply_patch",
+        "description": (
+            "Apply a file-oriented patch under the workspace. Use for precise code edits instead of "
+            "rewriting whole files. Supports Add File, Delete File, and Update File hunks."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "patch": {
+                    "type": "string",
+                    "description": "Patch text wrapped in *** Begin Patch / *** End Patch.",
+                },
+            },
+            "required": ["patch"],
+        },
+    },
+    {
         "name": "glob",
         "description": "Match file paths by glob pattern under workspace (supports ** recursive).",
         "input_schema": {
@@ -175,7 +193,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "web_search",
         "description": (
-            "Search the web for current information using DuckDuckGo text search (ddgs package; no API key). "
+            "Search the web for current information using Tavily when configured, otherwise ddgs fallback. "
             "Returns titles, URLs, and snippets."
         ),
         "input_schema": {
@@ -194,7 +212,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "web_fetch",
         "description": (
             "Fetch a public web page by URL and return extracted main content as Markdown "
-            "(uses ddgs extract; only http/https)."
+            "or plain text (uses httpx + BeautifulSoup; only http/https)."
         ),
         "input_schema": {
             "type": "object",
@@ -285,6 +303,9 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
             replace_all=replace_all,
         )
 
+    def apply_patch_handler(patch: str, **_kw) -> str:
+        return run_apply_patch(patch, wd)
+
     def glob_handler(
         pattern: str,
         path: str = ".",
@@ -318,7 +339,13 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
     def web_search_handler(
         query: str, max_results: int | None = None, **_kw: Any
     ) -> str:
-        return run_web_search(query, max_results)
+        return run_web_search(
+            query,
+            max_results,
+            provider=settings.web_search_provider,
+            tavily_api_key=settings.tavily_api_key,
+            timeout=settings.web_search_timeout,
+        )
 
     def web_fetch_handler(url: str, max_chars: int | None = None, **_kw: Any) -> str:
         return run_web_fetch(url, max_chars)
@@ -328,6 +355,7 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
         "read_file": read_file_handler,
         "write_file": write_file_handler,
         "replace_in_file": replace_in_file_handler,
+        "apply_patch": apply_patch_handler,
         "glob": glob_handler,
         "grep": grep_handler,
         "web_search": web_search_handler,

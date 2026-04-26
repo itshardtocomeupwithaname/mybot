@@ -10,7 +10,7 @@
 | 模块        | 说明                                                                                                               |
 | --------- | ---------------------------------------------------------------------------------------------------------------- |
 | **Agent** | `messages.stream` 流式生成；`stop_reason == tool_use` 时执行工具并续写，直至普通文本结束。                                              |
-| **工具**    | 在 `workdir` 沙箱内：`bash`、`glob`、`grep`、`read_file`、`write_file`、`replace_in_file`；联网：`web_search`（ddgs）、`web_fetch`；以及 `compact` 手动压缩。 |
+| **工具**    | 在 `workdir` 沙箱内：`bash`、`glob`、`grep`、`read_file`、`write_file`、`replace_in_file`、`apply_patch`；联网：`web_search`（Tavily / ddgs）、`web_fetch`；以及 `compact` 手动压缩。 |
 | **压缩**    | **micro**：较早 `tool_result` 占位；**auto**：`input_tokens` 超阈值时摘要老历史并追加到 `workdir/history/*.md`；**manual**：模型调用 `compact`。         |
 | **CLI**   | Typer（`-h` / `--help`、`--config`）；Rich（横幅、`You ›` / `Assistant ›` 风格、非流式 Markdown 面板）。                           |
 | **配置**    | 默认 `~/.mybot/config.json`，缺失键自动补全；系统提示含主机本地时间与工作区说明（英文）。                                                         |
@@ -57,11 +57,17 @@ pip install -e .
 | **配置文件** | 默认 `**~/.mybot/config.json`**（Windows：`%USERPROFILE%\.mybot\config.json`）。首次运行会创建目录与模板。也可用 `**mybot -c path/to/config.json**`。 |
 | **沙箱目录** | 默认 `**~/.mybot/workspace`**；`workdir` 留空即用默认，亦可填绝对路径或 `~/...`。                                                                 |
 | **必填**   | `model_id`、`anthropic_api_key`                                                                                                 |
-| **常用可选** | `anthropic_base_url`、`token_threshold`、`summarize_tail_messages`、`consolidate_min_tail_messages`、`consolidate_max_rounds`、`consolidated_prefix_max_chars`、`stream_output`、`log_level`、`log_file` 等                               |
+| **常用可选** | `base_url`、`token_threshold`、`summarize_tail_messages`、`consolidate_min_tail_messages`、`consolidate_max_rounds`、`consolidated_prefix_max_chars`、`stream_output`、`web_search_provider`、`tavily_api_key`、`web_search_timeout`、`log_level`、`log_file` 等                               |
 
 
 完整示例见仓库根目录 `**[config.example.json](config.example.json)`**。  
 **勿**将含真实密钥的 `config.json` 提交到版本库。
+
+### Web Search（可选）
+
+- `web_search_provider` 支持 `auto`、`tavily`、`ddgs`。默认 `auto`：配置 `tavily_api_key` 时优先使用 Tavily，未配置时使用 ddgs fallback。
+- `tavily_api_key` 用于 Tavily Search API；留空不会影响本地使用，只是搜索稳定性取决于 ddgs 与当前网络环境。
+- `web_search_timeout` 控制单次搜索请求超时秒数，默认 `10`。
 
 ### 首次使用
 
@@ -121,8 +127,9 @@ REPL 中：`**You ›**` 输入消息；`**q` / `exit` / `bye**` 或 **Ctrl+C** 
 | `read_file`  | 按窗口读文件，可带行号            |
 | `write_file` | 写入或覆盖文件                  |
 | `replace_in_file` | 严格精确字符串替换             |
-| `web_search` | DuckDuckGo 文本搜索（`ddgs`）  |
-| `web_fetch`  | 抓取 URL 正文为 Markdown      |
+| `apply_patch` | 用补丁形式新增、删除或局部更新文件       |
+| `web_search` | Tavily 搜索（配置 API key 时）或 ddgs fallback  |
+| `web_fetch`  | 用 httpx + BeautifulSoup 抓取 URL 正文文本      |
 | `compact`    | 请求宿主对历史做与 auto 相同流水线摘要   |
 
 ---
@@ -225,7 +232,7 @@ flowchart TD
 
 ## 其他说明
 
-- **联网能力**依赖 `**ddgs`** 与目标站点可达性；部分网络环境下搜索/抓取可能失败或超时，属环境与引擎限制。
+- **联网能力**：`web_search_provider: "auto"` 时，配置 `tavily_api_key` 会优先使用 Tavily；未配置时回退到 `ddgs`。`web_fetch` 依赖目标站点可达性；部分网络环境下搜索/抓取可能失败或超时，属环境与引擎限制。
 - **系统时间**：`system_prompt` 内注入主机本地时间；CLI **每轮用户输入**前重建 system，避免长会话时间陈旧（见 `**docs/DEVELOPMENT_NOTES.md`**）。
 - **UTF-8**：推荐终端使用 UTF-8（如 Windows Terminal + 代码页 65001），以正确显示欢迎横幅与 Rich 符号。
 

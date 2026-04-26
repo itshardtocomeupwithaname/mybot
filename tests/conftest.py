@@ -41,6 +41,9 @@ def settings(tmp_workdir: Path) -> Settings:
         log_level="INFO",
         log_file=None,
         stream_output=True,
+        web_search_provider="auto",
+        tavily_api_key="",
+        web_search_timeout=10,
         mcp_servers={},
         provider="anthropic",
     )
