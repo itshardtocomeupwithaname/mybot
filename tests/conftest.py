@@ -46,6 +46,18 @@ def settings(tmp_workdir: Path) -> Settings:
         web_search_timeout=10,
         mcp_servers={},
         provider="anthropic",
+        server={"enabled": False, "transport": "dingtalk", "remote_safe_mode": True, "max_reply_images": 5},
+        transports={
+            "dingtalk": {
+                "enabled": False,
+                "mode": "stream",
+                "client_id": "",
+                "client_secret": "",
+                "robot_code": "",
+                "allowed_users": [],
+                "require_at": True,
+            }
+        },
     )
 
 

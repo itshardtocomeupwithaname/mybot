@@ -15,6 +15,9 @@ def test_ensure_config_file_creates_defaults(tmp_path: Path):
     assert data["provider"] == "anthropic"
     assert data["stream_output"] is True
     assert data["web_search_provider"] == "auto"
+    assert data["server"]["transport"] == "dingtalk"
+    assert data["server"]["max_reply_images"] == 5
+    assert data["transports"]["dingtalk"]["require_at"] is True
 
 
 def test_load_and_sync_config_keys_backfills_missing_values(tmp_path: Path):
@@ -27,6 +30,30 @@ def test_load_and_sync_config_keys_backfills_missing_values(tmp_path: Path):
     assert data["provider"] == "anthropic"
     persisted = json.loads(path.read_text(encoding="utf-8"))
     assert "stream_output" in persisted
+    assert persisted["server"]["remote_safe_mode"] is True
+
+
+def test_load_and_sync_config_keys_recursively_backfills_nested_transport_fields(tmp_path: Path):
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps(
+            {
+                "model_id": "m",
+                "api_key": "k",
+                "server": {"enabled": True},
+                "transports": {"dingtalk": {"enabled": True, "allowed_users": ["u1"]}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    data = config.load_and_sync_config_keys(path)
+
+    assert data["server"]["transport"] == "dingtalk"
+    assert data["server"]["max_reply_images"] == 5
+    assert data["transports"]["dingtalk"]["mode"] == "stream"
+    assert data["transports"]["dingtalk"]["require_at"] is True
+    assert data["transports"]["dingtalk"]["allowed_users"] == ["u1"]
 
 
 def test_load_settings_parses_custom_values(tmp_path: Path, monkeypatch):
@@ -60,6 +87,8 @@ def test_load_settings_parses_custom_values(tmp_path: Path, monkeypatch):
     assert settings.web_search_provider == "tavily"
     assert settings.tavily_api_key == "tvly-test"
     assert settings.web_search_timeout == 7
+    assert settings.server["transport"] == "dingtalk"
+    assert settings.transports["dingtalk"]["mode"] == "stream"
 
 
 def test_load_settings_uses_default_workdir_and_default_log_file(tmp_path: Path, monkeypatch):
@@ -129,6 +158,18 @@ def test_system_prompt_includes_steering_user_profile_and_mcp(monkeypatch, tmp_p
         web_search_timeout=10,
         mcp_servers={},
         provider="anthropic",
+        server={"enabled": False, "transport": "dingtalk", "remote_safe_mode": True},
+        transports={
+            "dingtalk": {
+                "enabled": False,
+                "mode": "stream",
+                "client_id": "",
+                "client_secret": "",
+                "robot_code": "",
+                "allowed_users": [],
+                "require_at": True,
+            }
+        },
     )
 
     def fake_read(workdir: Path, name: str) -> str:

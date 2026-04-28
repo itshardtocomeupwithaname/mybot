@@ -32,6 +32,7 @@ from mybot.config import (
 from mybot.llm.client import create_llm_client
 from mybot.logging_setup import setup_logging
 from mybot.mcp_manager import MCPManager
+from mybot.service import run_service
 from mybot.skills_loader import sync_bundled_into_workspace
 from mybot.steering_sync import sync_steering_templates
 from mybot.session import (
@@ -789,6 +790,43 @@ def init_command(
         )
     )
     console.print()
+
+
+@app.command("serve")
+def serve_command(
+    config: Optional[Path] = typer.Option(
+        None,
+        "--config",
+        "-c",
+        help="Path to config.json (default: ~/.mybot/config.json).",
+        exists=False,
+        file_okay=True,
+        dir_okay=False,
+        resolve_path=True,
+    ),
+) -> None:
+    """启动远程消息服务，平台由 config.json 中的 server.transport 决定。"""
+    cfg_path = _resolve_cfg_path(config)
+    ensure_config_file(cfg_path)
+    if not credentials_configured(cfg_path):
+        console.print(
+            Panel(
+                Text.from_markup(
+                    "[yellow]尚未配置 model_id / api_key。[/]\n\n"
+                    f"[dim]配置文件[/]\n[cyan]{cfg_path.resolve()}[/]\n\n"
+                    "请先运行 [bold]mybot init[/] 完成模型配置后再启动服务。"
+                ),
+                title="[yellow]需要配置[/]",
+                border_style="yellow",
+                padding=(1, 2),
+            )
+        )
+        raise typer.Exit(code=2)
+    try:
+        run_service(cfg_path)
+    except RuntimeError as exc:
+        console.print(f"[bold red]Service error:[/] {exc}")
+        raise typer.Exit(code=1) from exc
 
 
 # 主入口：无子命令时也执行 callback（否则 Typer 会报 Missing command）

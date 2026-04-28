@@ -13,6 +13,14 @@ from typing import Any, Callable
 from mybot.config import Settings
 from mybot.llm.adapter import LLMClient
 from mybot.subagent import SubagentManager
+from mybot.tools.desktop.api import (
+    run_focus_window,
+    run_list_windows,
+    run_open_app,
+    run_open_url,
+    run_screenshot,
+    run_type_text,
+)
 from mybot.tools.filesystem import run_read, run_replace_in_file, run_write
 from mybot.tools.patch import run_apply_patch
 from mybot.tools.shell import run_bash
@@ -230,6 +238,77 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "open_app",
+        "description": "Launch a local desktop application on the host machine.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "app": {"type": "string", "description": "Application name, command, or executable alias"},
+                "path": {"type": "string", "description": "Absolute executable path to launch"},
+                "args": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional command-line arguments",
+                },
+            },
+        },
+    },
+    {
+        "name": "open_url",
+        "description": "Open a URL in the default browser on the host machine.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "http:// or https:// URL to open"},
+            },
+            "required": ["url"],
+        },
+    },
+    {
+        "name": "list_windows",
+        "description": "List visible desktop windows on the host machine.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "title_contains": {"type": "string", "description": "Optional case-insensitive window title filter"},
+            },
+        },
+    },
+    {
+        "name": "focus_window",
+        "description": "Bring a desktop window to the foreground.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "window_id": {"type": "string", "description": "Window identifier returned by list_windows"},
+                "title_contains": {"type": "string", "description": "Optional title filter if window_id is not provided"},
+            },
+        },
+    },
+    {
+        "name": "type_text",
+        "description": "Type or paste text into the currently focused desktop window.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Text to input"},
+                "interval_ms": {"type": "integer", "description": "Delay between typed characters in milliseconds"},
+            },
+            "required": ["text"],
+        },
+    },
+    {
+        "name": "screenshot",
+        "description": "Capture a screenshot on the host machine and return metadata about the saved image.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string", "description": "Capture target; currently only 'screen' is supported"},
+                "window_id": {"type": "string", "description": "Optional window identifier for future window capture support"},
+            },
+        },
+    },
+    {
         "name": "compact",
         "description": "Trigger manual conversation compression.",  # 手动摘要历史
         "input_schema": {
@@ -350,6 +429,33 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
     def web_fetch_handler(url: str, max_chars: int | None = None, **_kw: Any) -> str:
         return run_web_fetch(url, max_chars)
 
+    def open_app_handler(
+        app: str | None = None,
+        path: str | None = None,
+        args: list[str] | None = None,
+        **_kw: Any,
+    ) -> str:
+        return run_open_app(wd, app=app, path=path, args=args)
+
+    def open_url_handler(url: str, **_kw: Any) -> str:
+        return run_open_url(wd, url=url)
+
+    def list_windows_handler(title_contains: str | None = None, **_kw: Any) -> str:
+        return run_list_windows(wd, title_contains=title_contains)
+
+    def focus_window_handler(
+        window_id: str | None = None,
+        title_contains: str | None = None,
+        **_kw: Any,
+    ) -> str:
+        return run_focus_window(wd, window_id=window_id, title_contains=title_contains)
+
+    def type_text_handler(text: str, interval_ms: int = 0, **_kw: Any) -> str:
+        return run_type_text(wd, text=text, interval_ms=interval_ms)
+
+    def screenshot_handler(target: str = "screen", window_id: str | None = None, **_kw: Any) -> str:
+        return run_screenshot(wd, target=target, window_id=window_id)
+
     return {
         "bash": bash_handler,
         "read_file": read_file_handler,
@@ -360,6 +466,12 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
         "grep": grep_handler,
         "web_search": web_search_handler,
         "web_fetch": web_fetch_handler,
+        "open_app": open_app_handler,
+        "open_url": open_url_handler,
+        "list_windows": list_windows_handler,
+        "focus_window": focus_window_handler,
+        "type_text": type_text_handler,
+        "screenshot": screenshot_handler,
     }
 
 
