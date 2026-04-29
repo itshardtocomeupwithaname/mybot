@@ -14,11 +14,18 @@ from mybot.config import Settings
 from mybot.llm.adapter import LLMClient
 from mybot.subagent import SubagentManager
 from mybot.tools.desktop.api import (
+    run_click,
+    run_click_text,
+    run_crop_screenshot,
     run_focus_window,
     run_list_windows,
+    run_locate_text,
+    run_ocr_screenshot,
     run_open_app,
     run_open_url,
+    run_press_keys,
     run_screenshot,
+    run_scroll,
     run_type_text,
 )
 from mybot.tools.filesystem import run_read, run_replace_in_file, run_write
@@ -298,6 +305,48 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "press_keys",
+        "description": "Press a hotkey or key sequence in the currently focused desktop window.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "keys": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Key names to press together, e.g. ['ctrl', 'l'] or ['enter']",
+                }
+            },
+            "required": ["keys"],
+        },
+    },
+    {
+        "name": "scroll",
+        "description": "Scroll the mouse wheel in the active window.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "amount": {"type": "integer", "description": "Scroll amount; positive up, negative down"}
+            },
+            "required": ["amount"],
+        },
+    },
+    {
+        "name": "click",
+        "description": "Click at a screen or window-relative coordinate on the host machine.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "integer", "description": "X coordinate"},
+                "y": {"type": "integer", "description": "Y coordinate"},
+                "button": {"type": "string", "description": "Mouse button: left, right, or middle"},
+                "clicks": {"type": "integer", "description": "Number of clicks (default 1)"},
+                "relative_to": {"type": "string", "description": "screen or window"},
+                "window_id": {"type": "string", "description": "Required when relative_to is window"},
+            },
+            "required": ["x", "y"],
+        },
+    },
+    {
         "name": "screenshot",
         "description": "Capture a screenshot on the host machine and return metadata about the saved image.",
         "input_schema": {
@@ -306,6 +355,67 @@ TOOLS: list[dict[str, Any]] = [
                 "target": {"type": "string", "description": "Capture target; currently only 'screen' is supported"},
                 "window_id": {"type": "string", "description": "Optional window identifier for future window capture support"},
             },
+        },
+    },
+    {
+        "name": "crop_screenshot",
+        "description": "Crop a saved screenshot to a smaller region for focused OCR or verification.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Screenshot path under the workspace"},
+                "x": {"type": "integer"},
+                "y": {"type": "integer"},
+                "width": {"type": "integer"},
+                "height": {"type": "integer"},
+            },
+            "required": ["path", "x", "y", "width", "height"],
+        },
+    },
+    {
+        "name": "ocr_screenshot",
+        "description": "Run OCR on a saved screenshot and return text blocks with coordinates.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Screenshot path under the workspace"},
+                "min_confidence": {"type": "number", "description": "Optional minimum OCR confidence filter"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "locate_text",
+        "description": "Find text in a saved screenshot and return matching coordinates.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Screenshot path under the workspace"},
+                "query": {"type": "string", "description": "Text to find"},
+                "match_mode": {"type": "string", "description": "exact, contains, or regex"},
+                "case_sensitive": {"type": "boolean"},
+                "index": {"type": "integer", "description": "Optional match index to select"},
+                "min_confidence": {"type": "number", "description": "Optional minimum OCR confidence filter"},
+            },
+            "required": ["path", "query"],
+        },
+    },
+    {
+        "name": "click_text",
+        "description": "Find text in a saved screenshot and click the matched location.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Screenshot path under the workspace"},
+                "query": {"type": "string", "description": "Text to find and click"},
+                "match_mode": {"type": "string", "description": "exact, contains, or regex"},
+                "case_sensitive": {"type": "boolean"},
+                "index": {"type": "integer", "description": "Which match to click (default 0)"},
+                "button": {"type": "string", "description": "Mouse button: left, right, or middle"},
+                "clicks": {"type": "integer", "description": "Number of clicks (default 1)"},
+                "min_confidence": {"type": "number", "description": "Optional minimum OCR confidence filter"},
+            },
+            "required": ["path", "query"],
         },
     },
     {
@@ -453,8 +563,92 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
     def type_text_handler(text: str, interval_ms: int = 0, **_kw: Any) -> str:
         return run_type_text(wd, text=text, interval_ms=interval_ms)
 
+    def press_keys_handler(keys: list[str], **_kw: Any) -> str:
+        return run_press_keys(wd, keys=keys)
+
+    def scroll_handler(amount: int, **_kw: Any) -> str:
+        return run_scroll(wd, amount=amount)
+
+    def click_handler(
+        x: int,
+        y: int,
+        button: str = "left",
+        clicks: int = 1,
+        relative_to: str = "screen",
+        window_id: str | None = None,
+        **_kw: Any,
+    ) -> str:
+        return run_click(
+            wd,
+            x=x,
+            y=y,
+            button=button,
+            clicks=clicks,
+            relative_to=relative_to,
+            window_id=window_id,
+        )
+
     def screenshot_handler(target: str = "screen", window_id: str | None = None, **_kw: Any) -> str:
         return run_screenshot(wd, target=target, window_id=window_id)
+
+    def crop_screenshot_handler(
+        path: str,
+        x: int,
+        y: int,
+        width: int,
+        height: int,
+        **_kw: Any,
+    ) -> str:
+        return run_crop_screenshot(wd, path=path, x=x, y=y, width=width, height=height)
+
+    def ocr_screenshot_handler(
+        path: str,
+        min_confidence: float = 0.0,
+        **_kw: Any,
+    ) -> str:
+        return run_ocr_screenshot(wd, path=path, min_confidence=min_confidence)
+
+    def locate_text_handler(
+        path: str,
+        query: str,
+        match_mode: str = "contains",
+        case_sensitive: bool = False,
+        index: int | None = None,
+        min_confidence: float = 0.0,
+        **_kw: Any,
+    ) -> str:
+        return run_locate_text(
+            wd,
+            path=path,
+            query=query,
+            match_mode=match_mode,
+            case_sensitive=case_sensitive,
+            index=index,
+            min_confidence=min_confidence,
+        )
+
+    def click_text_handler(
+        path: str,
+        query: str,
+        match_mode: str = "contains",
+        case_sensitive: bool = False,
+        index: int = 0,
+        button: str = "left",
+        clicks: int = 1,
+        min_confidence: float = 0.0,
+        **_kw: Any,
+    ) -> str:
+        return run_click_text(
+            wd,
+            path=path,
+            query=query,
+            match_mode=match_mode,
+            case_sensitive=case_sensitive,
+            index=index,
+            button=button,
+            clicks=clicks,
+            min_confidence=min_confidence,
+        )
 
     return {
         "bash": bash_handler,
@@ -471,7 +665,14 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
         "list_windows": list_windows_handler,
         "focus_window": focus_window_handler,
         "type_text": type_text_handler,
+        "press_keys": press_keys_handler,
+        "scroll": scroll_handler,
+        "click": click_handler,
         "screenshot": screenshot_handler,
+        "crop_screenshot": crop_screenshot_handler,
+        "ocr_screenshot": ocr_screenshot_handler,
+        "locate_text": locate_text_handler,
+        "click_text": click_text_handler,
     }
 
 

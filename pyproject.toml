@@ -20,6 +20,7 @@ dependencies = [
     "pyautogui>=0.9.54",
     "pyperclip>=1.8.2",
     "qq-botpy>=1.2.0,<2.0.0",
+    "rapidocr_onnxruntime>=1.4.4",
     "pywin32>=306; platform_system == 'Windows'",
     "rich>=13.0.0",
     "typer>=0.12.0",

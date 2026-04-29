@@ -1,17 +1,31 @@
 from mybot.tools.desktop.api import (
+    run_click,
+    run_click_text,
+    run_crop_screenshot,
     run_focus_window,
     run_list_windows,
+    run_locate_text,
+    run_ocr_screenshot,
     run_open_app,
     run_open_url,
+    run_press_keys,
     run_screenshot,
+    run_scroll,
     run_type_text,
 )
 
 __all__ = [
     "run_open_app",
     "run_open_url",
+    "run_click",
     "run_screenshot",
+    "run_crop_screenshot",
+    "run_ocr_screenshot",
+    "run_locate_text",
+    "run_click_text",
     "run_list_windows",
     "run_focus_window",
     "run_type_text",
+    "run_press_keys",
+    "run_scroll",
 ]

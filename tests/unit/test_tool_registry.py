@@ -30,11 +30,21 @@ def test_build_tool_registry_includes_subagent_and_compact(monkeypatch, settings
     assert "apply_patch" in handlers
     assert "run_subagent" in handlers
     assert "screenshot" in handlers
+    assert "ocr_screenshot" in handlers
+    assert "click_text" in handlers
+    assert "click" in handlers
+    assert "press_keys" in handlers
+    assert "scroll" in handlers
     assert "open_url" in handlers
     assert handlers["run_subagent"](task="scan") == "subagent:scan"
     assert any(tool["name"] == "run_subagent" for tool in tools)
     assert any(tool["name"] == "apply_patch" for tool in tools)
     assert any(tool["name"] == "screenshot" for tool in tools)
+    assert any(tool["name"] == "ocr_screenshot" for tool in tools)
+    assert any(tool["name"] == "click_text" for tool in tools)
+    assert any(tool["name"] == "click" for tool in tools)
+    assert any(tool["name"] == "press_keys" for tool in tools)
+    assert any(tool["name"] == "scroll" for tool in tools)
     assert any(tool["name"] == "focus_window" for tool in tools)
     child_tool_names = [tool["name"] for tool in DummySubagentManager.last_init["child_tools"]]
     assert "compact" not in child_tool_names
