@@ -188,4 +188,7 @@ def test_system_prompt_includes_steering_user_profile_and_mcp(monkeypatch, tmp_p
     assert "mcp__demo" in prompt
     assert str(tmp_path.resolve()) in prompt
     assert "replace_in_file" in prompt
+    assert "local personal automation and coding assistant" in prompt
+    assert "everyday questions, computer control, web lookup, and software engineering tasks" in prompt
+    assert "without forcing a code/project workflow" in prompt
     assert "edit_file" not in prompt
