@@ -84,20 +84,25 @@ def run_doctor(config_path: Path, *, timeout: float = 3.0) -> DoctorReport:
         checks.append(_check("FAIL", "workdir", f"not writable: {workdir} ({exc})"))
 
     server = data.get("server") if isinstance(data.get("server"), dict) else {}
-    checks.append(_check("OK" if server.get("transport") == "dingtalk" else "WARN", "server.transport", str(server.get("transport") or "(empty)")))
+    checks.append(_check("OK" if server.get("transport") == "qq" else "WARN", "server.transport", str(server.get("transport") or "(empty)")))
     checks.append(_check("OK" if server.get("tool_event_mode") else "WARN", "server.tool_event_mode", str(server.get("tool_event_mode") or "(empty)")))
 
-    dingtalk = {}
+    qq = {}
     transports = data.get("transports") if isinstance(data.get("transports"), dict) else {}
-    if isinstance(transports.get("dingtalk"), dict):
-        dingtalk = transports["dingtalk"]
-    if server.get("enabled") or dingtalk.get("enabled"):
-        for key in ("client_id", "client_secret", "robot_code"):
-            value = str(dingtalk.get(key) or "").strip()
-            checks.append(_check("OK" if value else "FAIL", f"dingtalk.{key}", "configured" if value else "missing"))
-        allowed = dingtalk.get("allowed_users")
+    if isinstance(transports.get("qq"), dict):
+        qq = transports["qq"]
+    if server.get("enabled") or qq.get("enabled"):
+        for key in ("app_id", "secret"):
+            value = str(qq.get(key) or "").strip()
+            checks.append(_check("OK" if value else "FAIL", f"qq.{key}", "configured" if value else "missing"))
+        allowed = qq.get("allowed_users")
         ok_allowed = isinstance(allowed, list) and bool([x for x in allowed if str(x).strip()])
-        checks.append(_check("OK" if ok_allowed else "FAIL", "dingtalk.allowed_users", str(len(allowed)) if isinstance(allowed, list) else "not a list"))
+        if ok_allowed:
+            checks.append(_check("OK", "qq.allowed_users", str(len(allowed))))
+        elif isinstance(allowed, list):
+            checks.append(_check("WARN", "qq.allowed_users", "0 (openid discovery mode)"))
+        else:
+            checks.append(_check("FAIL", "qq.allowed_users", "not a list"))
 
     checks.extend(_dependency_checks())
     checks.append(_check("OK", "python", f"{platform.python_version()} ({sys.executable})"))
@@ -138,7 +143,7 @@ def _tcp_check(host: str, port: int, *, timeout: float) -> tuple[bool, str]:
 
 
 def _dependency_checks() -> list[DoctorCheck]:
-    modules = ["openai", "anthropic", "dingtalk_stream", "pyautogui", "pyperclip"]
+    modules = ["openai", "anthropic", "botpy", "pyautogui", "pyperclip"]
     if platform.system().lower() == "windows":
         modules.append("win32gui")
     checks: list[DoctorCheck] = []

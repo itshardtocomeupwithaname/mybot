@@ -27,8 +27,6 @@ class SessionQueue:
 
 
 class MessageDispatcher:
-    THINKING_TEXT = "mybot 正在思考..."
-
     def __init__(self, router: MessageRouter) -> None:
         self._router = router
         self._states: dict[str, SessionQueue] = {}
@@ -82,8 +80,6 @@ class MessageDispatcher:
                 )
                 return
             state.running = True
-
-        self._safe_reply(reply, text_reply(self.THINKING_TEXT))
 
         worker = threading.Thread(
             target=self._worker,

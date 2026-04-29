@@ -78,6 +78,7 @@ class MessageRouter:
         mcp_tools: list[dict] | None = None,
         mcp_server_info: list[dict] | None = None,
         allowed_users: set[str] | None = None,
+        allow_user_discovery: bool = False,
         require_at: bool = True,
         max_reply_images: int = 5,
         tool_event_mode: str = _TOOL_EVENT_MODE_START_AND_FINISH,
@@ -92,6 +93,7 @@ class MessageRouter:
         self._mcp_tools = mcp_tools or []
         self._mcp_server_info = mcp_server_info or []
         self._allowed_users = allowed_users or set()
+        self._allow_user_discovery = allow_user_discovery
         self._require_at = require_at
         self._max_reply_images = max(1, max_reply_images)
         self._tool_event_mode = _normalize_tool_event_mode(tool_event_mode)
@@ -102,6 +104,21 @@ class MessageRouter:
         text = (incoming.text or "").strip()
         if not text:
             return MessageRouteDecision(accepted=False)
+        if not self._allowed_users and self._allow_user_discovery:
+            log.warning(
+                "remote message rejected: allowed_users empty sender_id=%s conversation_id=%s transport=%s",
+                incoming.sender_id,
+                incoming.conversation_id,
+                incoming.transport,
+            )
+            return MessageRouteDecision(
+                accepted=False,
+                reply_text=(
+                    "QQ allowed_users 未配置，已拒绝执行远程指令。\n"
+                    f"sender_id/openid: {incoming.sender_id}\n"
+                    "请把这个 openid 写入 config.json 的 transports.qq.allowed_users 后重启 mybot serve。"
+                ),
+            )
         if self._allowed_users and incoming.sender_id not in self._allowed_users:
             log.warning(
                 "remote message rejected: unauthorized sender_id=%s conversation_id=%s transport=%s is_group=%s text_preview=%r",
@@ -221,7 +238,7 @@ class MessageRouter:
         if command == "/status":
             return text_reply(
                 format_status(
-                    mode=f"remote/{self._settings.server.get('transport', 'dingtalk')}",
+                    mode=f"remote/{self._settings.server.get('transport', 'qq')}",
                     settings=self._settings,
                     session=session,
                     session_key=key,

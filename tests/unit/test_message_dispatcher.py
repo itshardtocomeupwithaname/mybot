@@ -58,23 +58,22 @@ def test_dispatcher_processes_same_session_in_fifo_order():
 
     for text in ("one", "two", "three"):
         dispatcher.submit(
-            IncomingMessage("dingtalk", "conv-1", "user-1", text),
+            IncomingMessage("qq", "conv-1", "user-1", text),
             replies.append,
         )
 
-    _wait_until(lambda: len(replies) == 3)
-    assert replies[0].text == MessageDispatcher.THINKING_TEXT
+    _wait_until(lambda: len(replies) == 2)
     router._gate.set()
     _wait_until(lambda: len(router.calls) == 3)
-    _wait_until(lambda: len(replies) == 6)
+    _wait_until(lambda: len(replies) == 5)
 
     assert router.calls == [
         ("key:conv-1", "one"),
         ("key:conv-1", "two"),
         ("key:conv-1", "three"),
     ]
-    assert replies[1].text == "已收到，当前会话还有任务在处理中，已加入队列（前面 1 条）。"
-    assert replies[2].text == "已收到，当前会话还有任务在处理中，已加入队列（前面 2 条）。"
+    assert replies[0].text == "\u5df2\u6536\u5230\uff0c\u5f53\u524d\u4f1a\u8bdd\u8fd8\u6709\u4efb\u52a1\u5728\u5904\u7406\u4e2d\uff0c\u5df2\u52a0\u5165\u961f\u5217\uff08\u524d\u9762 1 \u6761\uff09\u3002"
+    assert replies[1].text == "\u5df2\u6536\u5230\uff0c\u5f53\u524d\u4f1a\u8bdd\u8fd8\u6709\u4efb\u52a1\u5728\u5904\u7406\u4e2d\uff0c\u5df2\u52a0\u5165\u961f\u5217\uff08\u524d\u9762 2 \u6761\uff09\u3002"
     assert _reply_texts(replies[-3:]) == ["done:one", "done:two", "done:three"]
 
 
@@ -86,21 +85,20 @@ def test_dispatcher_sends_queue_ack_and_final_reply_for_busy_session():
     second_replies: list[ReplyPayload] = []
 
     dispatcher.submit(
-        IncomingMessage("dingtalk", "conv-1", "user-1", "first"),
+        IncomingMessage("qq", "conv-1", "user-1", "first"),
         first_replies.append,
     )
     dispatcher.submit(
-        IncomingMessage("dingtalk", "conv-1", "user-1", "second"),
+        IncomingMessage("qq", "conv-1", "user-1", "second"),
         second_replies.append,
     )
 
-    _wait_until(lambda: _reply_texts(first_replies) == [MessageDispatcher.THINKING_TEXT])
     _wait_until(lambda: bool(second_replies))
-    assert second_replies[0].text == "已收到，当前会话还有任务在处理中，已加入队列（前面 1 条）。"
+    assert second_replies[0].text == "\u5df2\u6536\u5230\uff0c\u5f53\u524d\u4f1a\u8bdd\u8fd8\u6709\u4efb\u52a1\u5728\u5904\u7406\u4e2d\uff0c\u5df2\u52a0\u5165\u961f\u5217\uff08\u524d\u9762 1 \u6761\uff09\u3002"
 
     router._gate.set()
-    _wait_until(lambda: first_replies[-1].text == "done:first")
-    _wait_until(lambda: second_replies[-1].text == "done:second")
+    _wait_until(lambda: first_replies and first_replies[-1].text == "done:first")
+    _wait_until(lambda: second_replies and second_replies[-1].text == "done:second")
 
 
 def test_dispatcher_allows_parallel_sessions():
@@ -111,19 +109,16 @@ def test_dispatcher_allows_parallel_sessions():
     second_replies: list[ReplyPayload] = []
 
     dispatcher.submit(
-        IncomingMessage("dingtalk", "conv-1", "user-1", "first"),
+        IncomingMessage("qq", "conv-1", "user-1", "first"),
         first_replies.append,
     )
 
-    _wait_until(lambda: _reply_texts(first_replies) == [MessageDispatcher.THINKING_TEXT])
-
     router._gate.set()
     dispatcher.submit(
-        IncomingMessage("dingtalk", "conv-2", "user-2", "second"),
+        IncomingMessage("qq", "conv-2", "user-2", "second"),
         second_replies.append,
     )
 
-    _wait_until(lambda: second_replies and second_replies[0].text == MessageDispatcher.THINKING_TEXT)
     _wait_until(lambda: any(payload.text == "done:second" for payload in second_replies))
 
 
@@ -155,33 +150,33 @@ def test_dispatcher_continues_after_handler_failure():
     second_replies: list[ReplyPayload] = []
 
     dispatcher.submit(
-        IncomingMessage("dingtalk", "conv-1", "user-1", "first"),
+        IncomingMessage("qq", "conv-1", "user-1", "first"),
         first_replies.append,
     )
     dispatcher.submit(
-        IncomingMessage("dingtalk", "conv-1", "user-1", "second"),
+        IncomingMessage("qq", "conv-1", "user-1", "second"),
         second_replies.append,
     )
 
-    _wait_until(lambda: first_replies[-1].text == "处理失败：boom")
-    _wait_until(lambda: second_replies[-1].text == "done:second")
+    _wait_until(lambda: first_replies and first_replies[-1].text == "\u5904\u7406\u5931\u8d25\uff1aboom")
+    _wait_until(lambda: second_replies and second_replies[-1].text == "done:second")
 
 
-def test_dispatcher_sends_thinking_ack_before_first_result():
+def test_dispatcher_sends_no_initial_ack_before_first_result():
     router = _FakeRouter()
     router._gate.clear()
     dispatcher = MessageDispatcher(router)
     replies: list[ReplyPayload] = []
 
     dispatcher.submit(
-        IncomingMessage("dingtalk", "conv-1", "user-1", "first"),
+        IncomingMessage("qq", "conv-1", "user-1", "first"),
         replies.append,
     )
 
-    _wait_until(lambda: _reply_texts(replies) == [MessageDispatcher.THINKING_TEXT])
+    assert replies == []
 
     router._gate.set()
-    _wait_until(lambda: replies[-1].text == "done:first")
+    _wait_until(lambda: replies and replies[-1].text == "done:first")
 
 
 def test_dispatcher_forwards_progress_reply_callback():
@@ -202,12 +197,11 @@ def test_dispatcher_forwards_progress_reply_callback():
     replies: list[ReplyPayload] = []
 
     dispatcher.submit(
-        IncomingMessage("dingtalk", "conv-1", "user-1", "first"),
+        IncomingMessage("qq", "conv-1", "user-1", "first"),
         replies.append,
     )
 
     _wait_until(lambda: [payload.text for payload in replies] == [
-        MessageDispatcher.THINKING_TEXT,
         "progress:first",
         "done:first",
     ])
@@ -229,7 +223,7 @@ def test_dispatcher_replies_to_immediate_command_without_thinking():
     dispatcher = MessageDispatcher(router)
     replies: list[ReplyPayload] = []
 
-    dispatcher.submit(IncomingMessage("dingtalk", "conv-1", "user-1", "/status"), replies.append)
+    dispatcher.submit(IncomingMessage("qq", "conv-1", "user-1", "/status"), replies.append)
 
     assert _reply_texts(replies) == ["status:key:conv-1"]
     assert router.calls == []
@@ -249,7 +243,7 @@ def test_dispatcher_replies_to_normalized_immediate_command_without_thinking():
     dispatcher = MessageDispatcher(router)
     replies: list[ReplyPayload] = []
 
-    dispatcher.submit(IncomingMessage("dingtalk", "conv-1", "user-1", "／status\u200b"), replies.append)
+    dispatcher.submit(IncomingMessage("qq", "conv-1", "user-1", "／status\u200b"), replies.append)
 
     assert _reply_texts(replies) == ["normalized"]
     assert router.calls == []
@@ -273,14 +267,12 @@ def test_dispatcher_allows_status_while_session_is_busy():
     first_replies: list[ReplyPayload] = []
     status_replies: list[ReplyPayload] = []
 
-    dispatcher.submit(IncomingMessage("dingtalk", "conv-1", "user-1", "long task"), first_replies.append)
-    _wait_until(lambda: _reply_texts(first_replies) == [MessageDispatcher.THINKING_TEXT])
-
-    dispatcher.submit(IncomingMessage("dingtalk", "conv-1", "user-1", "/status"), status_replies.append)
+    dispatcher.submit(IncomingMessage("qq", "conv-1", "user-1", "long task"), first_replies.append)
+    dispatcher.submit(IncomingMessage("qq", "conv-1", "user-1", "/status"), status_replies.append)
 
     assert _reply_texts(status_replies) == ["status-now"]
     router._gate.set()
-    _wait_until(lambda: first_replies[-1].text == "done:long task")
+    _wait_until(lambda: first_replies and first_replies[-1].text == "done:long task")
 
 
 def test_dispatcher_rejects_new_while_session_is_busy():
@@ -290,11 +282,9 @@ def test_dispatcher_rejects_new_while_session_is_busy():
     first_replies: list[ReplyPayload] = []
     new_replies: list[ReplyPayload] = []
 
-    dispatcher.submit(IncomingMessage("dingtalk", "conv-1", "user-1", "long task"), first_replies.append)
-    _wait_until(lambda: _reply_texts(first_replies) == [MessageDispatcher.THINKING_TEXT])
+    dispatcher.submit(IncomingMessage("qq", "conv-1", "user-1", "long task"), first_replies.append)
+    dispatcher.submit(IncomingMessage("qq", "conv-1", "user-1", "/new"), new_replies.append)
 
-    dispatcher.submit(IncomingMessage("dingtalk", "conv-1", "user-1", "/new"), new_replies.append)
-
-    assert _reply_texts(new_replies) == ["当前会话仍有任务在处理中，请稍后再发送 /new。"]
+    assert _reply_texts(new_replies) == ["\u5f53\u524d\u4f1a\u8bdd\u4ecd\u6709\u4efb\u52a1\u5728\u5904\u7406\u4e2d\uff0c\u8bf7\u7a0d\u540e\u518d\u53d1\u9001 /new\u3002"]
     router._gate.set()
-    _wait_until(lambda: first_replies[-1].text == "done:long task")
+    _wait_until(lambda: first_replies and first_replies[-1].text == "done:long task")

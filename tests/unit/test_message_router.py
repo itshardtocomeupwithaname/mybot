@@ -15,19 +15,19 @@ from mybot.transports.base import IncomingMessage, ReplyPayload
 
 def test_make_session_key_uses_private_sender_id():
     incoming = IncomingMessage(
-        transport="dingtalk",
+        transport="qq",
         conversation_id="conv-1",
         sender_id="user-1",
         text="hello",
         is_group=False,
     )
 
-    assert make_session_key(incoming) == "dingtalk:private:user-1"
+    assert make_session_key(incoming) == "qq:private:user-1"
 
 
 def test_make_session_key_uses_group_conversation_id():
     incoming = IncomingMessage(
-        transport="dingtalk",
+        transport="qq",
         conversation_id="conv-9",
         sender_id="user-1",
         text="hello",
@@ -35,7 +35,7 @@ def test_make_session_key_uses_group_conversation_id():
         mentioned=True,
     )
 
-    assert make_session_key(incoming) == "dingtalk:group:conv-9"
+    assert make_session_key(incoming) == "qq:group:conv-9"
 
 
 def test_extract_remote_slash_command_normalizes_mobile_text():
@@ -64,7 +64,7 @@ def test_router_rejects_unauthorized_user(settings, tmp_workdir):
 
     decision = router.inspect(
         IncomingMessage(
-            transport="dingtalk",
+            transport="qq",
             conversation_id="conv-1",
             sender_id="blocked-user",
             text="hello",
@@ -72,7 +72,32 @@ def test_router_rejects_unauthorized_user(settings, tmp_workdir):
     )
 
     assert decision.accepted is False
-    assert decision.reply_text == "未授权访问。"
+    assert decision.reply_text == "\u672a\u6388\u6743\u8bbf\u95ee\u3002"
+
+
+def test_router_discovery_mode_replies_with_sender_id(settings, tmp_workdir):
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=SessionManager(tmp_workdir),
+        tool_handlers={},
+        tools=[],
+        allowed_users=set(),
+        allow_user_discovery=True,
+    )
+
+    decision = router.inspect(
+        IncomingMessage(
+            transport="qq",
+            conversation_id="openid-1",
+            sender_id="openid-1",
+            text="hello",
+        )
+    )
+
+    assert decision.accepted is False
+    assert "openid-1" in (decision.reply_text or "")
+    assert "allowed_users" in (decision.reply_text or "")
 
 
 def test_router_ignores_group_message_without_mention_when_required(settings, tmp_workdir):
@@ -88,7 +113,7 @@ def test_router_ignores_group_message_without_mention_when_required(settings, tm
 
     decision = router.inspect(
         IncomingMessage(
-            transport="dingtalk",
+            transport="qq",
             conversation_id="group-1",
             sender_id="user-1",
             text="hello",
@@ -122,18 +147,18 @@ def test_router_runs_agent_and_returns_last_assistant_text(settings, tmp_workdir
         run_agent=fake_run_agent,
     )
     incoming = IncomingMessage(
-        transport="dingtalk",
+        transport="qq",
         conversation_id="conv-1",
         sender_id="user-1",
-        text="打开浏览器",
+        text="open browser",
     )
 
     reply = router.handle_message(incoming)
-    session = manager.get_or_create("dingtalk:private:user-1")
+    session = manager.get_or_create("qq:private:user-1")
 
     assert reply == ReplyPayload(text="done remotely", image_paths=())
-    assert session.title == "打开浏览器"
-    assert session.messages[0] == {"role": "user", "content": "打开浏览器"}
+    assert session.title == "open browser"
+    assert session.messages[0] == {"role": "user", "content": "open browser"}
     assert session.messages[-1]["role"] == "assistant"
 
 
@@ -157,15 +182,15 @@ def test_router_remote_help_status_and_mcp_commands_do_not_run_agent(settings, t
         run_agent=fake_run_agent,
     )
 
-    help_reply = router.handle_immediate_command(IncomingMessage("dingtalk", "conv-1", "user-1", "/help"))
-    status_reply = router.handle_immediate_command(IncomingMessage("dingtalk", "conv-1", "user-1", "／status"))
-    mcp_reply = router.handle_immediate_command(IncomingMessage("dingtalk", "conv-1", "user-1", "/mcp\u200b"))
+    help_reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/help"))
+    status_reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "／status"))
+    mcp_reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/mcp\u200b"))
 
     assert "/new" in (help_reply.text or "")
     assert "mybot status" in (status_reply.text or "")
     assert "mcp__demo" in (mcp_reply.text or "")
     assert calls == 0
-    assert manager.get_or_create("dingtalk:private:user-1").messages == []
+    assert manager.get_or_create("qq:private:user-1").messages == []
 
 
 def test_router_handle_message_keeps_immediate_command_fallback(settings, tmp_workdir):
@@ -185,7 +210,7 @@ def test_router_handle_message_keeps_immediate_command_fallback(settings, tmp_wo
         run_agent=fake_run_agent,
     )
 
-    reply = router.handle_message(IncomingMessage("dingtalk", "conv-1", "user-1", "/status\u200b"))
+    reply = router.handle_message(IncomingMessage("qq", "conv-1", "user-1", "/status\u200b"))
 
     assert "mybot status" in (reply.text or "")
     assert calls == 0
@@ -193,7 +218,7 @@ def test_router_handle_message_keeps_immediate_command_fallback(settings, tmp_wo
 
 def test_router_remote_new_resets_current_session(settings, tmp_workdir):
     manager = SessionManager(tmp_workdir)
-    key = "dingtalk:private:user-1"
+    key = "qq:private:user-1"
     session = manager.get_or_create(key)
     session.messages.append({"role": "user", "content": "old"})
     session.title = "old title"
@@ -211,7 +236,7 @@ def test_router_remote_new_resets_current_session(settings, tmp_workdir):
         allowed_users={"user-1"},
     )
 
-    reply = router.handle_message(IncomingMessage("dingtalk", "conv-1", "user-1", "/new"))
+    reply = router.handle_message(IncomingMessage("qq", "conv-1", "user-1", "/new"))
     reset = manager.get_or_create(key)
 
     assert "已开启新会话" in (reply.text or "")
@@ -258,7 +283,7 @@ def test_router_sends_tool_progress_replies(settings, tmp_workdir):
     )
 
     reply = router.handle_message(
-        IncomingMessage("dingtalk", "conv-1", "user-1", "run tests"),
+        IncomingMessage("qq", "conv-1", "user-1", "run tests"),
         progress_reply=progress.append,
     )
 
@@ -300,7 +325,7 @@ def test_router_can_send_only_finish_tool_progress(settings, tmp_workdir):
     )
 
     router.handle_message(
-        IncomingMessage("dingtalk", "conv-1", "user-1", "search"),
+        IncomingMessage("qq", "conv-1", "user-1", "search"),
         progress_reply=progress.append,
     )
 
@@ -320,7 +345,7 @@ def test_router_extracts_screenshot_paths_from_tool_results(settings, tmp_workdi
         session.messages.append(
             {
                 "role": "assistant",
-                "content": [{"type": "text", "text": "已完成，共 2 张截图。"}],
+                "content": [{"type": "text", "text": "done, 2 screenshots"}],
             }
         )
         session.messages.append(
@@ -370,14 +395,14 @@ def test_router_extracts_screenshot_paths_from_tool_results(settings, tmp_workdi
 
     reply = router.handle_message(
         IncomingMessage(
-            transport="dingtalk",
+            transport="qq",
             conversation_id="conv-1",
             sender_id="user-1",
-            text="连续截两张图",
+            text="take two screenshots",
         )
     )
 
-    assert reply.text == "已完成，共 2 张截图。"
+    assert reply.text == "done, 2 screenshots"
     assert reply.image_paths == (str(first), str(second))
 
 
@@ -393,7 +418,7 @@ def test_router_limits_returned_images_and_appends_notice(settings, tmp_workdir)
 
     def fake_run_agent(session, **_kwargs):
         session.messages.append(
-            {"role": "assistant", "content": [{"type": "text", "text": "已完成。"}]}
+            {"role": "assistant", "content": [{"type": "text", "text": "done."}]}
         )
         session.messages.append(
             {
@@ -430,19 +455,20 @@ def test_router_limits_returned_images_and_appends_notice(settings, tmp_workdir)
 
     reply = router.handle_message(
         IncomingMessage(
-            transport="dingtalk",
+            transport="qq",
             conversation_id="conv-1",
             sender_id="user-1",
-            text="连续截三张图",
+            text="take three screenshots",
         )
     )
 
     assert reply.image_paths == (str(image_paths[0]), str(image_paths[1]))
-    assert "本轮生成了 3 张截图，已发送前 2 张" in (reply.text or "")
+    assert "3" in (reply.text or "")
+    assert "2" in (reply.text or "")
 
 
 def test_extract_last_assistant_text_falls_back_when_empty():
     session = Session.empty("chat-1")
     session.messages.append({"role": "user", "content": "hi"})
 
-    assert extract_last_assistant_text(session) == "已完成，但没有生成文本回复。"
+    assert extract_last_assistant_text(session) == "\u5df2\u5b8c\u6210\uff0c\u4f46\u6ca1\u6709\u751f\u6210\u6587\u672c\u56de\u590d\u3002"

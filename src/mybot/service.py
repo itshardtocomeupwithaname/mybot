@@ -14,56 +14,52 @@ from mybot.session import SessionManager
 from mybot.skills_loader import sync_bundled_into_workspace
 from mybot.steering_sync import sync_steering_templates
 from mybot.tools.definitions import build_tool_registry
-from mybot.transports.dingtalk import DingtalkTransport
+from mybot.transports.qq import QQTransport
 
 log = logging.getLogger(__name__)
 
 
-def _normalized_dingtalk_config(settings) -> dict:
+def _normalized_qq_config(settings) -> dict:
     server = settings.server if isinstance(settings.server, dict) else {}
     if not bool(server.get("enabled", False)):
         raise RuntimeError("远程服务未启用：请在 config.json 中将 server.enabled 设为 true")
 
     transport = str(server.get("transport") or "").strip().lower()
-    if transport != "dingtalk":
-        raise RuntimeError(f"当前仅支持 dingtalk transport，收到: {transport or '(empty)'}")
+    if transport != "qq":
+        raise RuntimeError(f"当前仅支持 qq transport，收到: {transport or '(empty)'}")
 
     transports = settings.transports if isinstance(settings.transports, dict) else {}
-    raw = transports.get("dingtalk")
+    raw = transports.get("qq")
     if not isinstance(raw, dict):
-        raise RuntimeError("缺少 transports.dingtalk 配置")
+        raise RuntimeError("缺少 transports.qq 配置")
     if not bool(raw.get("enabled", False)):
-        raise RuntimeError("dingtalk transport 未启用：请将 transports.dingtalk.enabled 设为 true")
-
-    mode = str(raw.get("mode") or "stream").strip().lower()
-    if mode != "stream":
-        raise RuntimeError(f"当前仅支持 dingtalk stream 模式，收到: {mode or '(empty)'}")
+        raise RuntimeError("qq transport 未启用：请将 transports.qq.enabled 设为 true")
 
     cfg = dict(raw)
-    cfg["mode"] = mode
-    cfg["client_id"] = str(raw.get("client_id") or "").strip()
-    cfg["client_secret"] = str(raw.get("client_secret") or "").strip()
-    cfg["robot_code"] = str(raw.get("robot_code") or "").strip()
-    cfg["require_at"] = bool(raw.get("require_at", True))
+    cfg["app_id"] = str(raw.get("app_id") or raw.get("appId") or "").strip()
+    cfg["secret"] = str(raw.get("secret") or "").strip()
+    cfg["sandbox"] = bool(raw.get("sandbox", True))
 
     missing = [
         name
-        for name in ("client_id", "client_secret", "robot_code")
+        for name in ("app_id", "secret")
         if not cfg[name]
     ]
     if missing:
         joined = ", ".join(missing)
-        raise RuntimeError(f"DingTalk stream 配置不完整，缺少: {joined}")
+        raise RuntimeError(f"QQ 配置不完整，缺少: {joined}")
 
     allowed_users_raw = raw.get("allowed_users")
     if not isinstance(allowed_users_raw, list):
-        raise RuntimeError("transports.dingtalk.allowed_users 必须是数组")
+        raise RuntimeError("transports.qq.allowed_users 必须是数组")
     allowed_users = [str(item).strip() for item in allowed_users_raw if str(item).strip()]
     if not allowed_users:
-        raise RuntimeError(
-            "DingTalk transport requires at least one allowed user. Refusing to start remote control service."
+        log.warning(
+            "transports.qq.allowed_users is empty; starting in QQ openid discovery mode. "
+            "Remote commands will be rejected until an allowed user is configured."
         )
     cfg["allowed_users"] = allowed_users
+    cfg["allow_user_discovery"] = not allowed_users
     cfg["max_reply_images"] = max(1, int(server.get("max_reply_images", 5)))
     cfg["tool_event_mode"] = str(server.get("tool_event_mode") or "start_and_finish").strip()
     return cfg
@@ -78,7 +74,7 @@ def run_service(config_path: Path) -> None:
     sync_bundled_into_workspace(settings.workdir)
     setup_logging(settings.log_level, log_file=settings.log_file)
 
-    dingtalk_cfg = _normalized_dingtalk_config(settings)
+    qq_cfg = _normalized_qq_config(settings)
 
     mcp_manager: MCPManager | None = None
     try:
@@ -100,18 +96,19 @@ def run_service(config_path: Path) -> None:
             tools=tools,
             mcp_tools=mcp_tools,
             mcp_server_info=mcp_server_info,
-            allowed_users=set(dingtalk_cfg["allowed_users"]),
-            require_at=bool(dingtalk_cfg["require_at"]),
-            max_reply_images=int(dingtalk_cfg["max_reply_images"]),
-            tool_event_mode=str(dingtalk_cfg["tool_event_mode"]),
+            allowed_users=set(qq_cfg["allowed_users"]),
+            allow_user_discovery=bool(qq_cfg["allow_user_discovery"]),
+            require_at=False,
+            max_reply_images=int(qq_cfg["max_reply_images"]),
+            tool_event_mode=str(qq_cfg["tool_event_mode"]),
         )
         dispatcher = MessageDispatcher(router)
-        transport = DingtalkTransport(dingtalk_cfg)
+        transport = QQTransport(qq_cfg)
 
         log.info(
             "starting remote service transport=%s allowed_users=%s workdir=%s",
-            "dingtalk",
-            len(dingtalk_cfg["allowed_users"]),
+            "qq",
+            len(qq_cfg["allowed_users"]),
             settings.workdir,
         )
         transport.run(dispatcher.submit)

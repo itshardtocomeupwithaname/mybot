@@ -82,20 +82,18 @@ def default_config_data() -> dict:
         "provider": "anthropic",
         "server": {
             "enabled": False,
-            "transport": "dingtalk",
+            "transport": "qq",
             "remote_safe_mode": True,
             "max_reply_images": 5,
             "tool_event_mode": "start_and_finish",
         },
         "transports": {
-            "dingtalk": {
+            "qq": {
                 "enabled": False,
-                "mode": "stream",
-                "client_id": "",
-                "client_secret": "",
-                "robot_code": "",
+                "app_id": "",
+                "secret": "",
                 "allowed_users": [],
-                "require_at": True,
+                "sandbox": True,
             }
         },
     }

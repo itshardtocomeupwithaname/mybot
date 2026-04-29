@@ -19,6 +19,22 @@
   "web_search_provider": "auto",
   "tavily_api_key": "",
   "web_search_timeout": 10,
+  "server": {
+    "enabled": false,
+    "transport": "qq",
+    "remote_safe_mode": true,
+    "max_reply_images": 5,
+    "tool_event_mode": "start_and_finish"
+  },
+  "transports": {
+    "qq": {
+      "enabled": false,
+      "app_id": "",
+      "secret": "",
+      "allowed_users": [],
+      "sandbox": true
+    }
+  },
   "mcp_servers": {
     "_comment": "MCP 服务器配置示例（删除 _comment 键后使用）",
     "example_stdio": {
