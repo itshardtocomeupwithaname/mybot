@@ -2,7 +2,13 @@ from __future__ import annotations
 
 import json
 
-from mybot.message_router import MessageRouter, extract_last_assistant_text, make_session_key
+from mybot.agent import ToolEvent
+from mybot.message_router import (
+    MessageRouter,
+    extract_last_assistant_text,
+    extract_remote_slash_command,
+    make_session_key,
+)
 from mybot.session import Session, SessionManager
 from mybot.transports.base import IncomingMessage, ReplyPayload
 
@@ -30,6 +36,20 @@ def test_make_session_key_uses_group_conversation_id():
     )
 
     assert make_session_key(incoming) == "dingtalk:group:conv-9"
+
+
+def test_extract_remote_slash_command_normalizes_mobile_text():
+    assert extract_remote_slash_command("/status") == "/status"
+    assert extract_remote_slash_command("/status ") == "/status"
+    assert extract_remote_slash_command("／status") == "/status"
+    assert extract_remote_slash_command("/status\u200b") == "/status"
+    assert extract_remote_slash_command("\u200b/status") == "/status"
+    assert extract_remote_slash_command("/status\r\n") == "/status"
+    assert extract_remote_slash_command("/status extra") == "/status"
+    assert extract_remote_slash_command("/HELP") == "/help"
+    assert extract_remote_slash_command("帮我解释 /status") is None
+    assert extract_remote_slash_command("status") is None
+    assert extract_remote_slash_command("/unknown") is None
 
 
 def test_router_rejects_unauthorized_user(settings, tmp_workdir):
@@ -115,6 +135,176 @@ def test_router_runs_agent_and_returns_last_assistant_text(settings, tmp_workdir
     assert session.title == "打开浏览器"
     assert session.messages[0] == {"role": "user", "content": "打开浏览器"}
     assert session.messages[-1]["role"] == "assistant"
+
+
+def test_router_remote_help_status_and_mcp_commands_do_not_run_agent(settings, tmp_workdir):
+    manager = SessionManager(tmp_workdir)
+    calls = 0
+
+    def fake_run_agent(session, **_kwargs):
+        nonlocal calls
+        calls += 1
+
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=manager,
+        tool_handlers={},
+        tools=[],
+        mcp_tools=[{"name": "mcp__demo", "description": "demo"}],
+        mcp_server_info=[{"name": "srv", "transport": "stdio", "status": "online", "tools": ["mcp__demo"]}],
+        allowed_users={"user-1"},
+        run_agent=fake_run_agent,
+    )
+
+    help_reply = router.handle_immediate_command(IncomingMessage("dingtalk", "conv-1", "user-1", "/help"))
+    status_reply = router.handle_immediate_command(IncomingMessage("dingtalk", "conv-1", "user-1", "／status"))
+    mcp_reply = router.handle_immediate_command(IncomingMessage("dingtalk", "conv-1", "user-1", "/mcp\u200b"))
+
+    assert "/new" in (help_reply.text or "")
+    assert "mybot status" in (status_reply.text or "")
+    assert "mcp__demo" in (mcp_reply.text or "")
+    assert calls == 0
+    assert manager.get_or_create("dingtalk:private:user-1").messages == []
+
+
+def test_router_handle_message_keeps_immediate_command_fallback(settings, tmp_workdir):
+    calls = 0
+
+    def fake_run_agent(session, **_kwargs):
+        nonlocal calls
+        calls += 1
+
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=SessionManager(tmp_workdir),
+        tool_handlers={},
+        tools=[],
+        allowed_users={"user-1"},
+        run_agent=fake_run_agent,
+    )
+
+    reply = router.handle_message(IncomingMessage("dingtalk", "conv-1", "user-1", "/status\u200b"))
+
+    assert "mybot status" in (reply.text or "")
+    assert calls == 0
+
+
+def test_router_remote_new_resets_current_session(settings, tmp_workdir):
+    manager = SessionManager(tmp_workdir)
+    key = "dingtalk:private:user-1"
+    session = manager.get_or_create(key)
+    session.messages.append({"role": "user", "content": "old"})
+    session.title = "old title"
+    manager.save(session)
+    history = manager.history_path(key)
+    history.parent.mkdir(parents=True, exist_ok=True)
+    history.write_text("old summary", encoding="utf-8")
+
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=manager,
+        tool_handlers={},
+        tools=[],
+        allowed_users={"user-1"},
+    )
+
+    reply = router.handle_message(IncomingMessage("dingtalk", "conv-1", "user-1", "/new"))
+    reset = manager.get_or_create(key)
+
+    assert "已开启新会话" in (reply.text or "")
+    assert reset.messages == []
+    assert reset.title == "new session"
+    assert not history.exists()
+
+
+def test_router_sends_tool_progress_replies(settings, tmp_workdir):
+    manager = SessionManager(tmp_workdir)
+    progress: list[ReplyPayload] = []
+
+    def fake_run_agent(session, **kwargs):
+        callback = kwargs["tool_event_callback"]
+        callback(
+            ToolEvent(
+                phase="start",
+                tool_name="bash",
+                tool_input={"command": "pytest", "api_key": "secret"},
+            )
+        )
+        callback(
+            ToolEvent(
+                phase="finish",
+                tool_name="bash",
+                tool_input={"command": "pytest"},
+                status="success",
+                duration_ms=123,
+                output="12 passed in 1.23s",
+            )
+        )
+        session.messages.append(
+            {"role": "assistant", "content": [{"type": "text", "text": "done"}]}
+        )
+
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=manager,
+        tool_handlers={},
+        tools=[],
+        allowed_users={"user-1"},
+        run_agent=fake_run_agent,
+    )
+
+    reply = router.handle_message(
+        IncomingMessage("dingtalk", "conv-1", "user-1", "run tests"),
+        progress_reply=progress.append,
+    )
+
+    assert reply.text == "done"
+    assert progress[0].text == "[tool] bash 正在执行\nargs: command='pytest', api_key=(redacted)"
+    assert progress[1].text == "[tool] bash 执行成功 · 123ms\nresult: 12 passed in 1.23s"
+
+
+def test_router_can_send_only_finish_tool_progress(settings, tmp_workdir):
+    progress: list[ReplyPayload] = []
+
+    def fake_run_agent(session, **kwargs):
+        callback = kwargs["tool_event_callback"]
+        callback(ToolEvent(phase="start", tool_name="grep", tool_input={"pattern": "TODO"}))
+        callback(
+            ToolEvent(
+                phase="finish",
+                tool_name="grep",
+                tool_input={"pattern": "TODO"},
+                status="error",
+                duration_ms=5,
+                output="Error: boom",
+                error_message="boom",
+            )
+        )
+        session.messages.append(
+            {"role": "assistant", "content": [{"type": "text", "text": "done"}]}
+        )
+
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=SessionManager(tmp_workdir),
+        tool_handlers={},
+        tools=[],
+        allowed_users={"user-1"},
+        run_agent=fake_run_agent,
+        tool_event_mode="finish",
+    )
+
+    router.handle_message(
+        IncomingMessage("dingtalk", "conv-1", "user-1", "search"),
+        progress_reply=progress.append,
+    )
+
+    assert [payload.text for payload in progress] == ["[tool] grep 执行失败 · 5ms\nerror: boom"]
 
 
 def test_router_extracts_screenshot_paths_from_tool_results(settings, tmp_workdir):

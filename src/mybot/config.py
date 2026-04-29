@@ -85,6 +85,7 @@ def default_config_data() -> dict:
             "transport": "dingtalk",
             "remote_safe_mode": True,
             "max_reply_images": 5,
+            "tool_event_mode": "start_and_finish",
         },
         "transports": {
             "dingtalk": {

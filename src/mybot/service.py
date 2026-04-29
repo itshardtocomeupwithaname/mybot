@@ -65,6 +65,7 @@ def _normalized_dingtalk_config(settings) -> dict:
         )
     cfg["allowed_users"] = allowed_users
     cfg["max_reply_images"] = max(1, int(server.get("max_reply_images", 5)))
+    cfg["tool_event_mode"] = str(server.get("tool_event_mode") or "start_and_finish").strip()
     return cfg
 
 
@@ -88,6 +89,7 @@ def run_service(config_path: Path) -> None:
         client = create_llm_client(settings)
         handlers, tools = build_tool_registry(settings, client, mcp_manager=mcp_manager)
         mcp_tools = mcp_manager.get_tools() if mcp_manager else []
+        mcp_server_info = mcp_manager.get_server_info() if mcp_manager else []
         session_manager = SessionManager(settings.workdir)
 
         router = MessageRouter(
@@ -97,9 +99,11 @@ def run_service(config_path: Path) -> None:
             tool_handlers=handlers,
             tools=tools,
             mcp_tools=mcp_tools,
+            mcp_server_info=mcp_server_info,
             allowed_users=set(dingtalk_cfg["allowed_users"]),
             require_at=bool(dingtalk_cfg["require_at"]),
             max_reply_images=int(dingtalk_cfg["max_reply_images"]),
+            tool_event_mode=str(dingtalk_cfg["tool_event_mode"]),
         )
         dispatcher = MessageDispatcher(router)
         transport = DingtalkTransport(dingtalk_cfg)

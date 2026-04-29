@@ -29,11 +29,13 @@ from mybot.config import (
     save_config_dict,
     system_prompt,
 )
+from mybot.doctor import format_doctor_report, run_doctor
 from mybot.llm.client import create_llm_client
 from mybot.logging_setup import setup_logging
 from mybot.mcp_manager import MCPManager
 from mybot.service import run_service
 from mybot.skills_loader import sync_bundled_into_workspace
+from mybot.slash_commands import format_slash_help, format_status
 from mybot.steering_sync import sync_steering_templates
 from mybot.session import (
     DEFAULT_SESSION_TITLE,
@@ -400,16 +402,14 @@ def _interactive_session_choice(
         return None
     # 打印所有会话的表格信息，并高亮当前会话
     _print_session_table(infos, session.key)
-    # 提示用户输入：序号切换会话，输入 new 新建会话，回车取消
+    # 提示用户输入：序号切换会话，删除在本菜单内完成，回车取消
     choice = Prompt.ask(
-        "[dim]序号=切换 · new=新建 · del N|N-M|all=删除 · 回车=取消[/]",
+        "[dim]序号=切换 · del N|N-M|all=删除 · 回车=取消[/]",
         default="",
         show_default=False,
     ).strip()
     if not choice:
         return None
-    if choice.lower() == "new":
-        return _apply_new_session(manager, session)
     if choice.lower().startswith("del"):
         rest = choice[3:].strip()
         if rest:
@@ -449,23 +449,38 @@ def _handle_slash_session(
         picked = _apply_session_pick(manager, session, int(sub))
         # 即便序号无效，也视为已处理该命令，避免把 /session 当成普通消息发送
         return picked if picked is not None else (session, session.messages)
-    if sub.lower() == "new":
-        return _apply_new_session(manager, session)
-    if sub.lower().startswith("del"):
-        rest = sub[3:].strip()
-        if rest:
-            _apply_session_batch_delete(manager, session, rest)
-        else:
-            console.print("[yellow]用法：/session del 3 / del 1,3,5 / del 2-5 / del all[/]")
-        return (session, session.messages)
     if sub == "" or sub.lower() == "list":
         # 如果没有参数或参数为 list，则进入交互式选择会话
         choice = _interactive_session_choice(manager, session)
         # 交互里回车取消时，仍然算"已处理 /session"
         return choice if choice is not None else (session, session.messages)
     # 输入内容无效时，打印用法提示
-    console.print("[yellow]用法：[/][dim]/session[/] · [dim]/session list[/] · [dim]/session 3[/] · [dim]/session new[/] · [dim]/session del 3|1,3-5|all[/]")
+    console.print("[yellow]用法：[/][dim]/session[/] · [dim]/session list[/] · [dim]/session 3[/]；新建请用 [bold]/new[/]")
     return (session, session.messages)
+
+
+def _handle_slash_help(query: str) -> bool:
+    if query.strip().lower() != "/help":
+        return False
+    console.print(format_slash_help(mode="cli"))
+    return True
+
+
+def _handle_slash_status(query: str, settings: "Settings", session: Session) -> bool:
+    if query.strip().lower() != "/status":
+        return False
+    console.print(format_status(mode="cli", settings=settings, session=session))
+    return True
+
+
+def _handle_slash_new(
+    query: str,
+    manager: SessionManager,
+    session: Session,
+) -> tuple[Session, list] | None:
+    if query.strip().lower() != "/new":
+        return None
+    return _apply_new_session(manager, session)
 
 
 def _handle_slash_mcp(query: str, mcp_manager: MCPManager | None) -> bool:
@@ -687,6 +702,17 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
                 console.print("[dim]Please enter a message.[/]\n")
                 continue
 
+            if _handle_slash_help(query):
+                continue
+
+            if _handle_slash_status(query, settings, session):
+                continue
+
+            new_result = _handle_slash_new(query, manager, session)
+            if new_result is not None:
+                session, history = new_result
+                continue
+
             # 处理 /mcp 指令
             if _handle_slash_mcp(query, mcp_manager):
                 continue
@@ -827,6 +853,28 @@ def serve_command(
     except RuntimeError as exc:
         console.print(f"[bold red]Service error:[/] {exc}")
         raise typer.Exit(code=1) from exc
+
+
+@app.command("doctor")
+def doctor_command(
+    config: Optional[Path] = typer.Option(
+        None,
+        "--config",
+        "-c",
+        help="Path to config.json (default: ~/.mybot/config.json).",
+        exists=False,
+        file_okay=True,
+        dir_okay=False,
+        resolve_path=True,
+    ),
+) -> None:
+    """检查配置、依赖、工作区和 API endpoint 连通性。"""
+    cfg_path = _resolve_cfg_path(config)
+    ensure_config_file(cfg_path)
+    report = run_doctor(cfg_path)
+    console.print(format_doctor_report(report))
+    if not report.ok:
+        raise typer.Exit(code=1)
 
 
 # 主入口：无子命令时也执行 callback（否则 Typer 会报 Missing command）

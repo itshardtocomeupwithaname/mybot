@@ -61,6 +61,7 @@ def test_normalized_dingtalk_config_uses_default_max_reply_images(settings):
     cfg = _normalized_dingtalk_config(settings)
 
     assert cfg["max_reply_images"] == 5
+    assert cfg["tool_event_mode"] == "start_and_finish"
 
 
 def test_parse_dingtalk_event_extracts_text_fields():

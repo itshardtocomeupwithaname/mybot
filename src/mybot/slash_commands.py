@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+from typing import Any
+
+from mybot.config import Settings
+from mybot.session import DEFAULT_SESSION_TITLE, Session, SessionManager
+
+
+def format_slash_help(*, mode: str) -> str:
+    lines = [
+        "可用命令：",
+        "/help       显示帮助",
+        "/status     查看当前状态",
+        "/new        开启新会话",
+        "/mcp        查看 MCP 状态",
+    ]
+    if mode == "cli":
+        lines.extend(
+            [
+                "/session    管理历史会话",
+                "/compact    压缩当前会话",
+                "q/exit/bye  退出",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def format_status(
+    *,
+    mode: str,
+    settings: Settings,
+    session: Session,
+    session_key: str | None = None,
+) -> str:
+    server = settings.server if isinstance(settings.server, dict) else {}
+    lines = [
+        "mybot status",
+        "",
+        f"mode: {mode}",
+        f"session: {session_key or session.key}",
+        f"title: {session.title or DEFAULT_SESSION_TITLE}",
+        f"messages: {len(session.messages)}",
+        f"provider: {settings.provider}",
+        f"model: {settings.model_id}",
+        f"workdir: {settings.workdir}",
+    ]
+    if mode == "cli":
+        lines.append(f"stream_output: {settings.stream_output}")
+    else:
+        lines.append(f"remote_safe_mode: {bool(server.get('remote_safe_mode', True))}")
+    lines.append(f"tool_event_mode: {server.get('tool_event_mode', 'start_and_finish')}")
+    return "\n".join(lines)
+
+
+def format_mcp_status(
+    *,
+    mcp_server_info: list[dict[str, Any]] | None = None,
+    mcp_tools: list[dict[str, Any]] | None = None,
+    max_tools: int = 12,
+) -> str:
+    infos = mcp_server_info or []
+    tools = mcp_tools or []
+    if not infos and not tools:
+        return "未配置 MCP 服务器。"
+
+    online = [str(i.get("name") or "") for i in infos if i.get("status") == "online"]
+    failed = [str(i.get("name") or "") for i in infos if i.get("status") == "failed"]
+    other = [
+        f"{i.get('name')}:{i.get('status')}"
+        for i in infos
+        if i.get("status") not in {"online", "failed"}
+    ]
+
+    lines = ["MCP 状态", ""]
+    if infos:
+        lines.append(f"servers: {len(infos)}")
+        lines.append(f"online: {', '.join(online) if online else '(none)'}")
+        if failed:
+            lines.append(f"failed: {', '.join(failed)}")
+        if other:
+            lines.append(f"other: {', '.join(other)}")
+        lines.append("")
+
+    lines.append(f"tools: {len(tools)}")
+    for tool in tools[:max_tools]:
+        name = str(tool.get("name") or "<unnamed>")
+        lines.append(f"- {name}")
+    if len(tools) > max_tools:
+        lines.append(f"... 还有 {len(tools) - max_tools} 个")
+    return "\n".join(lines)
+
+
+def reset_remote_session(manager: SessionManager, key: str) -> Session:
+    manager.delete(key)
+    session = manager.get_or_create(key)
+    manager.save(session)
+    return session

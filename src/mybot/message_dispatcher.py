@@ -6,7 +6,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
-from mybot.message_router import MessageRouter
+from mybot.message_router import MessageRouter, extract_remote_slash_command
 from mybot.transports.base import IncomingMessage, ReplyCallback, ReplyPayload, text_reply
 
 log = logging.getLogger(__name__)
@@ -46,6 +46,30 @@ class MessageDispatcher:
             return
 
         state = self._get_or_create_state(session_key)
+        command = extract_remote_slash_command(incoming.text)
+        if command is not None:
+            if command == "/new":
+                with state.lock:
+                    busy = state.running or bool(state.queue)
+                if busy:
+                    self._safe_reply(
+                        reply,
+                        text_reply("当前会话仍有任务在处理中，请稍后再发送 /new。"),
+                    )
+                    return
+            try:
+                immediate = self._router.handle_immediate_command(
+                    incoming,
+                    session_key=session_key,
+                )
+            except Exception as exc:
+                log.warning("immediate command failed for %s: %s", session_key, exc, exc_info=True)
+                self._safe_reply(reply, text_reply(f"处理失败：{exc}"))
+                return
+            if immediate is not None:
+                self._safe_reply(reply, immediate)
+                return
+
         queued = QueuedMessage(incoming=incoming, reply=reply, received_at=time.time())
 
         with state.lock:
@@ -89,6 +113,7 @@ class MessageDispatcher:
                 result = self._router.handle_message(
                     queued.incoming,
                     session_key=session_key,
+                    progress_reply=queued.reply,
                 )
                 if result.text or result.image_paths:
                     self._safe_reply(queued.reply, result)

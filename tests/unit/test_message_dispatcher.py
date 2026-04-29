@@ -26,7 +26,21 @@ class _FakeRouter:
     def inspect(self, incoming: IncomingMessage) -> MessageRouteDecision:
         return MessageRouteDecision(accepted=True, session_key=f"key:{incoming.conversation_id}")
 
-    def handle_message(self, incoming: IncomingMessage, *, session_key: str | None = None) -> ReplyPayload:
+    def handle_immediate_command(
+        self,
+        incoming: IncomingMessage,
+        *,
+        session_key: str | None = None,
+    ) -> ReplyPayload | None:
+        return None
+
+    def handle_message(
+        self,
+        incoming: IncomingMessage,
+        *,
+        session_key: str | None = None,
+        progress_reply=None,
+    ) -> ReplyPayload:
         self._gate.wait(timeout=2)
         self.calls.append((session_key or "", incoming.text))
         return ReplyPayload(text=f"done:{incoming.text}")
@@ -119,11 +133,21 @@ def test_dispatcher_continues_after_handler_failure():
             super().__init__()
             self._failed = False
 
-        def handle_message(self, incoming: IncomingMessage, *, session_key: str | None = None) -> str:
+        def handle_message(
+            self,
+            incoming: IncomingMessage,
+            *,
+            session_key: str | None = None,
+            progress_reply=None,
+        ) -> str:
             if not self._failed:
                 self._failed = True
                 raise RuntimeError("boom")
-            return super().handle_message(incoming, session_key=session_key)
+            return super().handle_message(
+                incoming,
+                session_key=session_key,
+                progress_reply=progress_reply,
+            )
 
     router = _FlakyRouter()
     dispatcher = MessageDispatcher(router)
@@ -158,3 +182,119 @@ def test_dispatcher_sends_thinking_ack_before_first_result():
 
     router._gate.set()
     _wait_until(lambda: replies[-1].text == "done:first")
+
+
+def test_dispatcher_forwards_progress_reply_callback():
+    class _ProgressRouter(_FakeRouter):
+        def handle_message(
+            self,
+            incoming: IncomingMessage,
+            *,
+            session_key: str | None = None,
+            progress_reply=None,
+        ) -> ReplyPayload:
+            if progress_reply is not None:
+                progress_reply(ReplyPayload(text=f"progress:{incoming.text}"))
+            return super().handle_message(incoming, session_key=session_key)
+
+    router = _ProgressRouter()
+    dispatcher = MessageDispatcher(router)
+    replies: list[ReplyPayload] = []
+
+    dispatcher.submit(
+        IncomingMessage("dingtalk", "conv-1", "user-1", "first"),
+        replies.append,
+    )
+
+    _wait_until(lambda: [payload.text for payload in replies] == [
+        MessageDispatcher.THINKING_TEXT,
+        "progress:first",
+        "done:first",
+    ])
+
+
+def test_dispatcher_replies_to_immediate_command_without_thinking():
+    class _CommandRouter(_FakeRouter):
+        def handle_immediate_command(
+            self,
+            incoming: IncomingMessage,
+            *,
+            session_key: str | None = None,
+        ) -> ReplyPayload | None:
+            if incoming.text.startswith("/"):
+                return ReplyPayload(text=f"status:{session_key}")
+            return None
+
+    router = _CommandRouter()
+    dispatcher = MessageDispatcher(router)
+    replies: list[ReplyPayload] = []
+
+    dispatcher.submit(IncomingMessage("dingtalk", "conv-1", "user-1", "/status"), replies.append)
+
+    assert _reply_texts(replies) == ["status:key:conv-1"]
+    assert router.calls == []
+
+
+def test_dispatcher_replies_to_normalized_immediate_command_without_thinking():
+    class _CommandRouter(_FakeRouter):
+        def handle_immediate_command(
+            self,
+            incoming: IncomingMessage,
+            *,
+            session_key: str | None = None,
+        ) -> ReplyPayload | None:
+            return ReplyPayload(text="normalized")
+
+    router = _CommandRouter()
+    dispatcher = MessageDispatcher(router)
+    replies: list[ReplyPayload] = []
+
+    dispatcher.submit(IncomingMessage("dingtalk", "conv-1", "user-1", "／status\u200b"), replies.append)
+
+    assert _reply_texts(replies) == ["normalized"]
+    assert router.calls == []
+
+
+def test_dispatcher_allows_status_while_session_is_busy():
+    class _CommandRouter(_FakeRouter):
+        def handle_immediate_command(
+            self,
+            incoming: IncomingMessage,
+            *,
+            session_key: str | None = None,
+        ) -> ReplyPayload | None:
+            if incoming.text.startswith("/status"):
+                return ReplyPayload(text="status-now")
+            return None
+
+    router = _CommandRouter()
+    router._gate.clear()
+    dispatcher = MessageDispatcher(router)
+    first_replies: list[ReplyPayload] = []
+    status_replies: list[ReplyPayload] = []
+
+    dispatcher.submit(IncomingMessage("dingtalk", "conv-1", "user-1", "long task"), first_replies.append)
+    _wait_until(lambda: _reply_texts(first_replies) == [MessageDispatcher.THINKING_TEXT])
+
+    dispatcher.submit(IncomingMessage("dingtalk", "conv-1", "user-1", "/status"), status_replies.append)
+
+    assert _reply_texts(status_replies) == ["status-now"]
+    router._gate.set()
+    _wait_until(lambda: first_replies[-1].text == "done:long task")
+
+
+def test_dispatcher_rejects_new_while_session_is_busy():
+    router = _FakeRouter()
+    router._gate.clear()
+    dispatcher = MessageDispatcher(router)
+    first_replies: list[ReplyPayload] = []
+    new_replies: list[ReplyPayload] = []
+
+    dispatcher.submit(IncomingMessage("dingtalk", "conv-1", "user-1", "long task"), first_replies.append)
+    _wait_until(lambda: _reply_texts(first_replies) == [MessageDispatcher.THINKING_TEXT])
+
+    dispatcher.submit(IncomingMessage("dingtalk", "conv-1", "user-1", "/new"), new_replies.append)
+
+    assert _reply_texts(new_replies) == ["当前会话仍有任务在处理中，请稍后再发送 /new。"]
+    router._gate.set()
+    _wait_until(lambda: first_replies[-1].text == "done:long task")

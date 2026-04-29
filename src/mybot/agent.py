@@ -7,7 +7,9 @@ import logging
 import re
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Callable
 
 from rich.console import Console
 
@@ -25,6 +27,29 @@ from mybot.tools.definitions import ToolHandlers
 log = logging.getLogger(__name__)
 
 _BASE64_PATTERN = re.compile(r"data:image/[a-zA-Z+]+;base64,[A-Za-z0-9+/=]{100,}")
+
+
+@dataclass(frozen=True)
+class ToolEvent:
+    phase: str
+    tool_name: str
+    tool_input: dict[str, Any]
+    status: str | None = None
+    duration_ms: int | None = None
+    output: str | None = None
+    error_message: str | None = None
+
+
+ToolEventCallback = Callable[[ToolEvent], None]
+
+
+def _emit_tool_event(callback: ToolEventCallback | None, event: ToolEvent) -> None:
+    if callback is None:
+        return
+    try:
+        callback(event)
+    except Exception as exc:
+        log.warning("tool event callback failed: %s", exc, exc_info=True)
 
 
 def _truncate_tool_result(text: str, max_chars: int) -> str:
@@ -301,6 +326,7 @@ def agent_loop(
     tools: list,
     console: Console | None = None,
     tracker: TokenTracker | None = None,
+    tool_event_callback: ToolEventCallback | None = None,
 ) -> None:
     messages = session.messages
     history_path = _history_path_for_session(settings, session)
@@ -435,10 +461,19 @@ def agent_loop(
         manual_compact = False
         for block in response.content:
             if block.type == "tool_use":
+                tool_input = dict(block.input)
                 try:
-                    render_tool_start(console, block.name, dict(block.input))
+                    render_tool_start(console, block.name, tool_input)
                 except Exception as e:
                     log.warning("tool start render failed: %s", e)
+                _emit_tool_event(
+                    tool_event_callback,
+                    ToolEvent(
+                        phase="start",
+                        tool_name=block.name,
+                        tool_input=tool_input,
+                    ),
+                )
                 if block.name == "compact":
                     manual_compact = True
                     output = "Compressing..."
@@ -470,7 +505,7 @@ def agent_loop(
                     render_tool_finish(
                         console,
                         block.name,
-                        dict(block.input),
+                        tool_input,
                         status,
                         duration_ms,
                         str(output),
@@ -478,6 +513,18 @@ def agent_loop(
                     )
                 except Exception as e:
                     log.warning("tool finish render failed: %s", e)
+                _emit_tool_event(
+                    tool_event_callback,
+                    ToolEvent(
+                        phase="finish",
+                        tool_name=block.name,
+                        tool_input=tool_input,
+                        status=status,
+                        duration_ms=duration_ms,
+                        output=str(output),
+                        error_message=error_message,
+                    ),
+                )
                 log_tool_event(
                     logger=log,
                     session_key=session.key,

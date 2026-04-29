@@ -18,6 +18,7 @@ def test_python_module_help_shows_usage():
     assert "mybot" in proc.stdout.lower()
     assert "--config" in proc.stdout
     assert "serve" in proc.stdout
+    assert "doctor" in proc.stdout
 
 
 def test_python_module_serve_help_shows_usage():
