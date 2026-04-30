@@ -1,213 +1,102 @@
 # mybot
 
-本地运行的 **编程与自动化智能体**：基于 Anthropic Messages API，在可配置工作区内使用 **工具调用**、**三层上下文压缩**，并配有 **Typer + Rich** 终端界面（欢迎面板、流式着色输出、Markdown 面板）。
+面向真实工程任务的本地 AI coding agent。
 
----
+`mybot` 是一个 local-first 的 coding agent，能够在受限 `workdir` 中调用 shell、搜索、文件读写、补丁编辑和网页工具，完成真实项目中的分析、修改与自动化任务。项目重点解决了工具调用编排、长会话上下文膨胀、会话持久化与自动评测等工程问题，而不仅仅是封装一次模型对话。
 
-## 特性概览
+## 项目简介
 
+- 在可配置工作区内执行 `bash`、`glob`、`grep`、`read_file`、`apply_patch`、`web_search`、`web_fetch` 等工具
+- 通过三层 context compaction 处理长会话，兼顾上下文保留与 token 成本控制
+- 支持 REPL、session 持久化、subagent、MCP 扩展，以及 QQ remote transport
+- 提供 task-based eval runner，对真实项目任务做自动化验证，而不只依赖主观 demo
 
-| 模块        | 说明                                                                                                               |
-| --------- | ---------------------------------------------------------------------------------------------------------------- |
-| **Agent** | `messages.stream` 流式生成；`stop_reason == tool_use` 时执行工具并续写，直至普通文本结束。                                              |
-| **工具**    | 在 `workdir` 沙箱内：`bash`、`glob`、`grep`、`read_file`、`write_file`、`replace_in_file`、`apply_patch`；联网：`web_search`（Tavily / ddgs）、`web_fetch`；以及 `compact` 手动压缩。 |
-| **压缩**    | **micro**：较早 `tool_result` 占位；**auto**：`input_tokens` 超阈值时摘要老历史并追加到 `workdir/history/*.md`；**manual**：模型调用 `compact`。         |
-| **CLI**   | Typer（`-h` / `--help`、`--config`）；Rich（横幅、`You ›` / `Assistant ›` 风格、非流式 Markdown 面板）。                           |
-| **配置**    | 默认 `~/.mybot/config.json`，缺失键自动补全；系统提示含主机本地时间与工作区说明（英文）。                                                         |
-| **Skills** | 工作区 `workdir/skills/<name>/SKILL.md` 与包内置 `bundled_skills`；系统提示中以 XML 列出，模型用 **`read_file`** 读取全文。 |
-| **Steering** | 启动时会向 `workdir` 同步 `SOUL.md`、`AGENTS.md`、`TOOLS.md`、`USER.md` 模板；系统提示会读取这些文件作为长期行为约束。 |
+这个项目的目标不是做一个“能聊天的 bot”，而是构建一个可本地运行、可约束、可评测、可持续演进的 agent runtime。
 
+## 核心亮点
 
----
+- **Local-first**：默认在本地运行，工作区、会话、历史、steering 文件都可落盘并可审计
+- **Sandboxed tools**：路径类工具限制在 `workdir` 内，禁止通过 `..` 越界访问
+- **Three-layer compaction**：实现 micro / auto / manual 三层上下文压缩，缓解长会话 token 膨胀
+- **Session persistence**：支持多会话切换与 JSONL 持久化，适合持续任务与多主题协作
+- **Extensible runtime**：支持 MCP server、bundled skills、subagent 和 remote transport
+- **Task-based evaluation**：内置 eval runner，对多文件项目构建 / 修复任务做自动检查
+- **Tested behavior**：包含 unit、behavior、integration、smoke 测试，覆盖核心路径
 
-## 环境要求
+## Demo
 
-- **Miniconda** 或 **Anaconda**（用于创建与切换 Python 环境）
-- Python **≥ 3.10**（示例命令使用 **3.11**）
-- 有效的 **Anthropic API**（或兼容 `**anthropic_base_url`** 的代理/自建兼容端）与 `**model_id**`
+当前仓库还没有放最终版 gif / 截图素材，但典型交互流程是：
 
----
+1. 用户在 REPL 或远程 transport 中提出一个真实工程任务
+2. agent 读取系统提示、技能索引和当前 session 历史
+3. 若需要，调用 `glob` / `grep` / `read_file` / `bash` / `apply_patch` 等工具分析并修改项目
+4. 遇到长会话时自动触发 context compaction，压缩较早历史
+5. 输出最终回答，并把会话历史、摘要和评测结果写回本地工作区
 
-## 安装
+后续建议补充：
 
-1. **创建并激活 Conda 环境**（将 `mybot` 换成你喜欢的环境名；`python=3.11` 可改为 `3.10`、`3.12` 等已安装的小版本）：
+- CLI 交互录屏或 gif
+- 工具调用中间态截图
+- eval 结果报告截图
 
-```bash
-conda create -n mybot python=3.11 -y
-conda activate mybot
-```
+## Why This Project
 
-1. **在项目根目录安装本包**（已克隆或解压后的 `mybot` 目录）：
+这个项目的难点不在于“接一个模型 API”，而在于把 agent 变成一个更像工程系统的运行时：
 
-```bash
-cd mybot
-python -m pip install -U pip
-pip install -e .
-```
+- **工具编排**：模型返回 `tool_use` 后，需要执行工具、截断输出、回填结果并继续多轮推理
+- **安全边界**：文件与路径操作必须受 `workdir` 沙箱约束，避免越界访问宿主环境
+- **长会话管理**：coding agent 很容易因为工具输出和多轮上下文导致 token 迅速膨胀，需要压缩策略而不是简单截断
+- **持久化与多会话**：真实使用场景往往包含长期任务、多主题切换和历史回溯
+- **自动评测**：只看 demo 很难判断 agent 是否真的完成了任务，因此需要 task-based eval 和自动命令检查
 
-说明：依赖来自 `pyproject.toml`，在已激活的 Conda 环境中用 **pip** 安装即可。若不再需要该环境，可执行 `conda remove -n mybot --all`。
-
----
-
-## 配置
-
-
-| 项目       | 说明                                                                                                                             |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| **配置文件** | 默认 `**~/.mybot/config.json`**（Windows：`%USERPROFILE%\.mybot\config.json`）。首次运行会创建目录与模板。也可用 `**mybot -c path/to/config.json**`。 |
-| **沙箱目录** | 默认 `**~/.mybot/workspace`**；`workdir` 留空即用默认，亦可填绝对路径或 `~/...`。                                                                 |
-| **必填**   | `model_id`、`anthropic_api_key`                                                                                                 |
-| **常用可选** | `base_url`、`token_threshold`、`summarize_tail_messages`、`consolidate_min_tail_messages`、`consolidate_max_rounds`、`consolidated_prefix_max_chars`、`stream_output`、`web_search_provider`、`tavily_api_key`、`web_search_timeout`、`log_level`、`log_file` 等                               |
-
-
-完整示例见仓库根目录 `**[config.example.json](config.example.json)`**。  
-**勿**将含真实密钥的 `config.json` 提交到版本库。
-
-### Web Search（可选）
-
-- `web_search_provider` 支持 `auto`、`tavily`、`ddgs`。默认 `auto`：配置 `tavily_api_key` 时优先使用 Tavily，未配置时使用 ddgs fallback。
-- `tavily_api_key` 用于 Tavily Search API；留空不会影响本地使用，只是搜索稳定性取决于 ddgs 与当前网络环境。
-- `web_search_timeout` 控制单次搜索请求超时秒数，默认 `10`。
-
-### 首次使用
-
-- 首次运行 **`mybot`** 时，若 `model_id` / `anthropic_api_key` 仍为空，且当前为**交互式终端**，会提示在终端内录入（含可选的 **`anthropic_base_url`**）并写入配置文件；完成后直接进入 REPL。
-- 也可先执行 **`mybot init`**（或 **`mybot init -c path/to/config.json`**）完成同样配置；若已有 API key，可选择不更新密钥；向导中会询问兼容端/代理的 **API 基址**，留空表示官方 endpoint。
-- 在**非交互**环境（如管道、部分 CI）下未配置密钥时，进程会以**退出码 2** 退出，并打印配置文件路径；请先在本地执行 `mybot init`、或事先写好 `config.json`。
-
-### Skills（可选）
-
-- 在 **`workdir/skills/<技能名>/SKILL.md`** 下添加 Markdown 说明；启动 REPL 时会把包内的 **`bundled_skills`** 中**尚不存在于工作区同名目录**的技能**复制**到 `workdir/skills/`（不覆盖已有目录）。
-- 系统提示末尾会出现 **`# Skills`** 段与 **XML** 索引（`name`、`description`、`location`、`available`）。**`location`** 始终为 `skills/<name>/SKILL.md`，请用 **`read_file`** 加载。
-- 可选 frontmatter 行：`**description:**` 一行摘要；`**requires_bins:**` 为空格或逗号分隔的可执行名（如 `git`）；本机 `PATH` 中缺任一命令时，该技能在索引里为 **`available="false"`**（提示词中会说明可用 apt/brew 等安装依赖）。
-
-### MCP（可选）
-
-- MCP 连接超时默认是 `30` 秒。
-- 如果你用的是 `npx -y ...` 这类 stdio MCP，首次启动可能要先下载 npm 包，冷启动通常明显慢于后续缓存命中；把默认超时从旧的 `15` 秒提高到 `30` 秒，就是为了解决这类“第一次失败、第二次成功”的情况。
-
-### Steering 文件（可选但推荐）
-
-- 启动时会把包内模板同步到 `workdir` 根目录：`SOUL.md`、`AGENTS.md`、`TOOLS.md`、`USER.md`；只在文件缺失时复制，**不会覆盖**你已修改的版本。
-- `system_prompt()` 每轮都会读取这些 steering 文件，并把内容拼进系统提示，用于定义 agent 的长期行为边界、工具约束和用户长期偏好。
-- 一般用途可这样理解：`SOUL.md` 管整体角色，`AGENTS.md` 管 agent 工作方式，`TOOLS.md` 管工具使用规则，`USER.md` 管跨会话保留的用户画像。
-- 仓库根目录的 `AGENT.md` 是给开发者或代码代理快速了解本项目用的摘要文档，不参与运行时 steering 注入；运行时读取的是 `workdir/AGENTS.md`。
-
-### 日志行为简述
-
-- **控制台**：固定 **WARNING 及以上**（与 `log_level` 解耦，避免刷屏）。
-- **日志文件**（若启用）：**DEBUG 及以上** 落盘，便于排查。
-- `log_file` 为 `**null`**：仅控制台；为 `**""**`：默认 `**workdir/log/YYYY-MM-DD.log**`（按进程启动日期）。
-
----
-
-## 使用
-
-```bash
-mybot              # 进入交互 REPL（默认）
-mybot init         # 交互式填写 model_id / API key / base_url（可选）
-mybot -h           # 帮助（同 --help）
-mybot -c ./cfg.json
-python -m mybot.cli
-```
-
-REPL 中：`**You ›**` 输入消息；`**q` / `exit` / `bye**` 或 **Ctrl+C** 退出。  
-`**stream_output: true`**（默认）时模型文本**边生成边输出**；为 `**false`** 时在回合结束后以 Rich 面板一次性展示。
-
----
-
-## 工具一览
-
-
-| 工具           | 作用                       |
-| ------------ | ------------------------ |
-| `bash`       | 在 `workdir` 下执行 shell 命令 |
-| `glob`       | 按路径模式搜索文件               |
-| `grep`       | 按正则搜索文件内容               |
-| `read_file`  | 按窗口读文件，可带行号            |
-| `write_file` | 写入或覆盖文件                  |
-| `replace_in_file` | 严格精确字符串替换             |
-| `apply_patch` | 用补丁形式新增、删除或局部更新文件       |
-| `web_search` | Tavily 搜索（配置 API key 时）或 ddgs fallback  |
-| `web_fetch`  | 用 httpx + BeautifulSoup 抓取 URL 正文文本      |
-| `compact`    | 请求宿主对历史做与 auto 相同流水线摘要   |
-
----
-
-## Agent Eval
-
-- 仓库提供了一个最小任务评测集：`eval/tasks.json`
-- 评测入口：`python -m mybot.eval_runner`
-- 默认会在仓库根目录作为 `workdir` 运行，并输出结果到：`eval/results/latest.json` 和 `eval/results/latest.md`
-
-示例：
-
-```bash
-python -m mybot.eval_runner
-python -m mybot.eval_runner --task-id project_task_board
-python -m mybot.eval_runner --workdir .
-```
-
-当前评测集只关注更真实的 **project-build** 能力：
-
-- 给 agent 一个独立小项目目录和 `SPEC.md`
-- 让它自己读规格、创建代码、完成实现
-- 再由 eval runner 自动执行命令验证“能运行、不报错、输出符合预期”
-
-当前内置两个更高复杂度的 benchmark：
-
-- `project_task_board`：从零完成一个多文件任务看板 Web App，必须包含后端、模板、静态资源、持久化层
-- `project_inventory_fixup`：接手一个已有多模块库存服务，修复 bug 并补完缺失接口，再通过 smoke 测试
-- `project_issue_tracker_fullstack`：从零完成一个更复杂的多文件 Issue Tracker，全量覆盖 create/search/filter/update/close/reopen/delete 业务链路
-
-每个项目任务会记录：
-
-- 最终答案
-- 工具调用轨迹
-- request 数、token、耗时
-- 自动判分结果
-
-
-路径类工具限制在 `**workdir**` 内解析，禁止用 `..` 越界。
-
----
-
-## 上下文压缩（三层）
-
-1. **Micro** — 每次请求模型前：较早的 `**tool_result`** 可被替换为短占位符；保留最近 `**keep_recent**` 条等（见 `min_replace_len`）。
-2. **Auto** — 当官方 `**messages.count_tokens`** 大于 `**token_threshold**`：会话全文仍保留在 session 存储中；先以 **`summarize_tail_messages`** 为「保留原文 tail」条数 **k** 做一轮整合；若仍超阈则对 **k** 做减半（不低于 **`consolidate_min_tail_messages`**），重复直至低于阈值或达到 **`consolidate_max_rounds`**。摘要追加到 `**workdir/history/<session>.md**`，前移 `**last_consolidated**`，前缀受 `**consolidated_prefix_max_chars**` / **`summarize_max_chars**` 约束。
-3. **Manual** — 模型调用 `**compact`** 工具时，宿主执行与 auto **相同的 HISTORY 整合逻辑**。
-
-`token_threshold` 与 `**messages.stream` / `count_tokens`** 使用一致的 `model`、`system`、`messages`、`tools`，语义为**真实 input token**，非字符估算。
-
----
-
-## 项目结构
+## 架构概览
 
 ```text
-mybot/
-├── AGENT.md             # 仓库协作文档，帮助开发者/agent 快速理解项目
-├── config.example.json
-├── docs/
-│   └── DEVELOPMENT_NOTES.md
-├── pyproject.toml
-└── src/mybot/
-    ├── agent.py           # 主循环：stream、工具、压缩触发
-    ├── bundled_skills/    # 内置技能（首次启动可复制到 workdir/skills）
-    ├── cli.py             # Typer + Rich 入口
-    ├── config.py          # 配置、system_prompt
-    ├── logging_setup.py
-    ├── llm/client.py      # Anthropic 客户端
-    ├── compaction/        # estimate, micro, auto
-    ├── skills_loader.py   # 技能发现、XML 摘要、同步到工作区
-    ├── steering_sync.py   # steering 模板同步与读取
-    ├── templates/         # SOUL/AGENTS/TOOLS/USER 模板
-    └── tools/             # shell, filesystem, web, definitions
+User / QQ Transport
+        |
+        v
+   Typer + Rich CLI
+        |
+        v
+     Agent Loop
+        |
+        +--> Session / History / Compaction
+        |
+        +--> Tool Registry
+        |      |- shell
+        |      |- filesystem
+        |      |- search
+        |      |- web
+        |      `- patch
+        |
+        +--> MCP Manager / Skills / Steering
+        |
+        `--> LLM Adapter (Anthropic / OpenAI-compatible)
+
+Separate path:
+Eval Runner -> isolated task workspace -> agent execution -> automatic checks -> report
 ```
 
----
+核心模块包括：
 
-## 单轮请求流程（示意）
+- `cli.py`：Typer + Rich REPL、配置向导、session 切换、slash commands
+- `agent.py`：主循环、streaming、tool loop、context compaction 触发与工具事件输出
+- `config.py`：配置加载、默认值、system prompt 组装、steering / skills 注入
+- `session.py`：多会话持久化、标题裁剪、JSONL 存储
+- `tools/`：shell、filesystem、search、web、patch 等工具定义与实现
+- `eval_runner.py`：任务初始化、agent 执行、命令检查、结果汇总
+
+## 工作流程
+
+一次典型请求的主流程如下：
+
+1. 用户输入消息，消息追加到当前 session
+2. agent 在发送请求前先做 `micro_compact`
+3. 如果上下文超过 `token_threshold`，触发 `auto_compact`
+4. 调用模型的流式接口生成文本或 `tool_use`
+5. 遇到 `tool_use` 时执行对应工具，并把 `tool_result` 追加回消息历史
+6. 如果模型调用了 `compact`，宿主执行与 auto 相同的摘要流程
+7. 最终把 assistant 回复、历史摘要和会话状态保存到本地工作区
 
 ```mermaid
 flowchart TD
@@ -226,28 +115,231 @@ flowchart TD
   auto2 --> start
 ```
 
+## 快速开始
 
+### 环境要求
 
----
+- Python **>= 3.10**
+- 有效的 Anthropic API，或兼容 `base_url` 的 OpenAI-compatible / Anthropic-compatible endpoint
+- 推荐使用虚拟环境或 Conda 环境
+
+### 最短路径
+
+```bash
+python -m pip install -U pip
+pip install -e .
+mybot init
+mybot
+```
+
+常用入口：
+
+```bash
+mybot              # 进入交互 REPL
+mybot init         # 交互式填写 provider / model / API key / base_url
+mybot -h           # 查看帮助
+mybot -c ./cfg.json
+python -m mybot.cli
+```
+
+如果你偏好 Conda，也可以这样安装：
+
+```bash
+conda create -n mybot python=3.11 -y
+conda activate mybot
+pip install -e .
+```
+
+## 配置说明
+
+### 配置文件
+
+- 默认路径：`~/.mybot/config.json`
+- Windows 默认路径：`%USERPROFILE%\.mybot\config.json`
+- 可通过 `mybot -c path/to/config.json` 指定自定义配置
+
+首次运行时若缺少必填项：
+
+- 在交互终端中，`mybot` 会引导你填写 `provider`、`model_id`、`api_key` 和可选 `base_url`
+- 在非交互环境中，进程会退出并提示先执行 `mybot init` 或手动填写配置
+
+### 最重要的配置项
+
+| 配置项 | 说明 |
+| --- | --- |
+| `provider` | 当前支持 `anthropic` 或 `openai` |
+| `model_id` | 模型 ID，必填 |
+| `api_key` | 对应 provider 的 API key，必填 |
+| `base_url` | 可选，自定义兼容端或代理地址 |
+| `workdir` | agent 的受限工作区；留空时使用默认工作区 |
+| `stream_output` | 是否流式输出模型文本，默认 `true` |
+| `token_threshold` | 输入 token 超过阈值时触发自动压缩 |
+
+完整示例见仓库根目录 [`config.example.json`](config.example.json)。
+
+### Web Search
+
+- `web_search_provider` 支持 `auto`、`tavily`、`ddgs`
+- 默认 `auto`：配置 `tavily_api_key` 时优先用 Tavily，否则使用 ddgs fallback
+- `web_search_timeout` 控制单次搜索超时秒数
+
+### QQ Remote Service
+
+- `server.enabled = true` 时启用远程服务
+- 当前内置 transport 为 `qq`
+- 相关配置位于 `server` 和 `transports.qq`
+- `allowed_users` 为空时会进入 openid discovery 模式，但不会允许远程命令执行
+
+### MCP
+
+- `mcp_servers` 支持配置 stdio 或 http MCP server
+- 默认连接超时为 30 秒，以兼容 `npx -y ...` 一类首次冷启动较慢的场景
+
+### Skills 与 Steering
+
+- 启动时会把包内 `bundled_skills` 同步到 `workdir/skills/`
+- 系统提示会把 `SOUL.md`、`AGENTS.md`、`TOOLS.md`、`USER.md` 注入到运行时上下文
+- `USER.md` 可作为跨会话长期用户画像文件使用
+
+## 工具能力
+
+agent 可以在受限 `workdir` 中执行文件、搜索、shell 和网页相关工具，用于完成真实项目任务。路径类工具始终限制在 `workdir` 内解析，禁止使用 `..` 越界。
+
+| 工具 | 作用 |
+| --- | --- |
+| `bash` | 在 `workdir` 下执行 shell 命令 |
+| `glob` | 按路径模式搜索文件 |
+| `grep` | 按正则搜索文件内容 |
+| `read_file` | 按窗口读取文件并返回行号上下文 |
+| `write_file` | 写入或覆盖文件 |
+| `replace_in_file` | 做严格的精确字符串替换 |
+| `apply_patch` | 用补丁形式新增、删除或局部更新文件 |
+| `web_search` | Tavily 搜索或 ddgs fallback |
+| `web_fetch` | 用 httpx + BeautifulSoup 抓取 URL 正文 |
+| `compact` | 请求宿主执行与 auto 相同的历史整合流程 |
+
+## 上下文压缩
+
+为缓解 coding agent 长会话中的 token 膨胀问题，项目实现了三层 context compaction：
+
+1. **Micro**：在每次请求前，把较早的大型 `tool_result` 替换成短占位符，保留最近结果原文
+2. **Auto**：当 `count_tokens` 超过 `token_threshold` 时，对较老历史做摘要整合，并写入 `workdir/history/*.md`
+3. **Manual**：模型调用 `compact` 工具时，宿主执行与 auto 相同的摘要逻辑
+
+这套设计的目标不是“尽可能删除历史”，而是在保留任务语义的前提下控制上下文体积。
+
+## 评测与测试
+
+### Agent Eval
+
+仓库内置了一个最小但面向真实任务的 eval runner：
+
+- 任务定义位于 `eval/tasks.json`
+- 运行入口：`python -m mybot.eval_runner`
+- 默认输出：`eval/results/latest.json` 和 `eval/results/latest.md`
+
+示例：
+
+```bash
+python -m mybot.eval_runner
+python -m mybot.eval_runner --task-id project_task_board
+python -m mybot.eval_runner --workdir .
+```
+
+评测关注的不是闲聊质量，而是更接近真实工程场景的 **project-build / project-fixup** 能力：
+
+- 给 agent 一个独立项目目录和 `SPEC.md`
+- 让它自己读规格、搜索文件、创建代码、修复问题
+- 再由 eval runner 自动执行命令，检查“是否真的完成任务”
+
+当前内置的 benchmark 任务包括：
+
+- `project_task_board`：从零完成一个多文件任务看板 Web App
+- `project_inventory_fixup`：接手一个已有库存服务，修复 bug 并补完缺失接口
+- `project_issue_tracker_fullstack`：从零完成一个更复杂的多文件 issue tracker
+
+每个任务会记录：
+
+- 最终答案
+- 工具调用轨迹
+- request 数、token、耗时
+- 自动检查结果与得分
+
+### 测试
+
+项目当前包含多层测试：
+
+- **Unit tests**：配置加载、路径约束、工具注册、token / compaction 细节
+- **Behavior tests**：agent tool loop、CLI handler、消息组装和错误恢复
+- **Integration tests**：subagent、自动压缩等模块协作路径
+- **Smoke tests**：CLI help、非交互无配置等最基本可用性检查
+
+建议本地至少执行一次：
+
+```bash
+pytest
+mybot -h
+mybot init -h
+```
+
+## 项目结构
+
+```text
+mybot/
+├── AGENT.md
+├── README.md
+├── config.example.json
+├── docs/
+│   └── DEVELOPMENT_NOTES.md
+├── eval/
+│   ├── tasks.json
+│   └── projects/
+├── tests/
+│   ├── unit/
+│   ├── behavior/
+│   ├── integration/
+│   └── smoke/
+└── src/mybot/
+    ├── agent.py
+    ├── cli.py
+    ├── config.py
+    ├── eval_runner.py
+    ├── message_dispatcher.py
+    ├── message_router.py
+    ├── session.py
+    ├── subagent.py
+    ├── compaction/
+    ├── llm/
+    ├── templates/
+    ├── tools/
+    └── transports/
+```
+
+阅读源码时，建议优先从以下文件开始：
+
+1. `src/mybot/agent.py`：理解主循环、tool use 和 compaction 触发
+2. `src/mybot/cli.py`：理解 REPL、配置向导和会话切换
+3. `src/mybot/config.py`：理解配置、system prompt 和 steering 注入
+4. `src/mybot/session.py`：理解会话持久化与历史组织
+5. `src/mybot/eval_runner.py`：理解自动评测方式
 
 ## 其他说明
 
-- **联网能力**：`web_search_provider: "auto"` 时，配置 `tavily_api_key` 会优先使用 Tavily；未配置时回退到 `ddgs`。`web_fetch` 依赖目标站点可达性；部分网络环境下搜索/抓取可能失败或超时，属环境与引擎限制。
-- **系统时间**：`system_prompt` 内注入主机本地时间；CLI **每轮用户输入**前重建 system，避免长会话时间陈旧（见 `**docs/DEVELOPMENT_NOTES.md`**）。
-- **UTF-8**：推荐终端使用 UTF-8（如 Windows Terminal + 代码页 65001），以正确显示欢迎横幅与 Rich 符号。
+- **日志行为**：控制台固定输出 `WARNING` 及以上；日志文件若启用，则写入 `DEBUG` 及以上
+- **系统时间**：`system_prompt` 会注入主机本地时间；CLI 在每轮用户输入前重建 system，避免长会话时间陈旧
+- **UTF-8**：推荐终端使用 UTF-8，以正确显示 Rich 风格输出与 banner
+- **开发者入口**：仓库根目录 `AGENT.md` 用于帮助开发者快速理解项目；运行时实际读取的是 `workdir/AGENTS.md`
 
----
+## 路线图
 
-## 开发者说明
+接下来优先考虑补齐这些展示与工程化内容：
 
-- 先看仓库根目录 `AGENT.md`，再结合 `README.md` 和 `docs/DEVELOPMENT_NOTES.md` 理解实现和历史决策。
-- 若改动提示词、技能或长期记忆相关逻辑，优先检查 `src/mybot/config.py`、`src/mybot/skills_loader.py`、`src/mybot/steering_sync.py` 与 `src/mybot/templates/`。
-- 若改动文件系统工具，确保继续满足 `workdir` 沙箱约束，不允许通过 `..` 越界。
-- 代码修改优先遵循 `glob` / `grep` -> `read_file` -> `replace_in_file` 的链路，避免在未读上下文时直接替换文本。
-- 当前仓库没有完整 CI；提交较大改动前，至少本地执行一次 `mybot -h`、`mybot init -h` 或对应的入口命令做基本 smoke test。
+- GitHub Actions CI
+- CLI / eval demo 素材
+- benchmark 结果展示页
+- 更完整的远程 transport 与 provider 支持
+- 更细粒度的日志与观测能力
 
----
+## License
 
-## 许可
-
-仓库若对外分发，请自行添加 `**LICENSE`** 文件并声明版权与条款。
+仓库目前尚未附带正式 `LICENSE` 文件。若对外分发或公开展示，建议补充许可协议并明确版权与使用条款。
