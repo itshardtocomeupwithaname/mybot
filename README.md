@@ -2,13 +2,14 @@
 
 面向真实工程任务的本地 AI coding agent。
 
-`mybot` 是一个 local-first 的 coding agent，能够在受限 `workdir` 中调用 shell、搜索、文件读写、补丁编辑和网页工具，完成真实项目中的分析、修改与自动化任务。项目重点解决了工具调用编排、长会话上下文膨胀、会话持久化与自动评测等工程问题，而不仅仅是封装一次模型对话。
+`mybot` 是一个 local-first 的 coding agent，能够在受限 `workdir` 中调用 shell、搜索、文件读写、补丁编辑和网页工具，完成真实项目中的分析、修改与自动化任务。项目重点解决了工具调用编排、长会话上下文膨胀、会话持久化、Plan/Build 双模式交互与自动评测等工程问题，而不仅仅是封装一次模型对话。
 
 ## 项目简介
 
 - 在可配置工作区内执行 `bash`、`glob`、`grep`、`read_file`、`apply_patch`、`web_search`、`web_fetch` 等工具
 - 通过三层 context compaction 处理长会话，兼顾上下文保留与 token 成本控制
 - 支持 REPL、session 持久化、subagent、MCP 扩展，以及 QQ remote transport
+- 支持 `build` / `plan` 双模式交互：`plan` 模式先出方案，`build` 模式消费已批准计划执行
 - 提供 task-based eval runner，对真实项目任务做自动化验证，而不只依赖主观 demo
 
 这个项目的目标不是做一个“能聊天的 bot”，而是构建一个可本地运行、可约束、可评测、可持续演进的 agent runtime。
@@ -18,9 +19,11 @@
 - **Local-first**：默认在本地运行，工作区、会话、历史、steering 文件都可落盘并可审计
 - **Sandboxed tools**：路径类工具限制在 `workdir` 内，禁止通过 `..` 越界访问
 - **Three-layer compaction**：实现 micro / auto / manual 三层上下文压缩，缓解长会话 token 膨胀
+- **Plan/Build modes**：支持显式规划与执行分离，`Tab` 可在 `build` / `plan` 间切换，适合先规划后执行的工作流
 - **Session persistence**：支持多会话切换与 JSONL 持久化，适合持续任务与多主题协作
 - **Extensible runtime**：支持 MCP server、bundled skills、subagent 和 remote transport
 - **Task-based evaluation**：内置 eval runner，对多文件项目构建 / 修复任务做自动检查
+- **Token usage fallback**：优先显示 provider 返回的真实 usage；若兼容 OpenAI 接口未返回 usage，则明确显示 `usage unavailable`，避免误报为 0
 - **Tested behavior**：包含 unit、behavior、integration、smoke 测试，覆盖核心路径
 
 ## Demo
@@ -28,10 +31,11 @@
 当前仓库还没有放最终版 gif / 截图素材，但典型交互流程是：
 
 1. 用户在 REPL 或远程 transport 中提出一个真实工程任务
-2. agent 读取系统提示、技能索引和当前 session 历史
-3. 若需要，调用 `glob` / `grep` / `read_file` / `bash` / `apply_patch` 等工具分析并修改项目
-4. 遇到长会话时自动触发 context compaction，压缩较早历史
-5. 输出最终回答，并把会话历史、摘要和评测结果写回本地工作区
+2. 在 `build` 模式下直接执行；在 `plan` 模式下先生成方案，确认后回到 `build` 再执行
+3. agent 读取系统提示、技能索引和当前 session 历史
+4. 若需要，调用 `glob` / `grep` / `read_file` / `bash` / `apply_patch` 等工具分析并修改项目
+5. 遇到长会话时自动触发 context compaction，压缩较早历史
+6. 输出最终回答，并把会话历史、摘要和评测结果写回本地工作区
 
 后续建议补充：
 
@@ -79,9 +83,10 @@ Eval Runner -> isolated task workspace -> agent execution -> automatic checks ->
 
 核心模块包括：
 
-- `cli.py`：Typer + Rich REPL、配置向导、session 切换、slash commands
+- `cli.py`：Typer + Rich REPL、`Tab` 模式切换、配置向导、session 切换与 slash commands
 - `agent.py`：主循环、streaming、tool loop、context compaction 触发与工具事件输出
 - `config.py`：配置加载、默认值、system prompt 组装、steering / skills 注入
+- `intent.py` / `planner.py` / `structured.py`：意图分类、结构化计划输出与 Plan/Build 交互基础设施
 - `session.py`：多会话持久化、标题裁剪、JSONL 存储
 - `tools/`：shell、filesystem、search、web、patch 等工具定义与实现
 - `eval/`：suite 化评测框架，包含任务加载、task type 执行、checks 和报告输出
@@ -131,6 +136,26 @@ pip install -e .
 mybot init
 mybot
 ```
+
+### REPL 模式切换
+
+进入 REPL 后，输入前缀会显示当前模式：
+
+- ` [BUILD] › `：执行模式，会真正调用工具、修改文件、运行命令
+- ` [PLAN] › `：规划模式，只生成方案，不直接执行代码改动
+
+推荐工作流：
+
+1. 按 `Tab` 切到 `plan` 模式
+2. 输入需求，生成 `draft` 计划
+3. 再按 `Tab` 或输入 `/build` 切回执行模式
+4. 输入执行请求，`build` 模式会消费已批准计划作为执行上下文
+
+命令兜底：
+
+- `/plan`：切到规划模式
+- `/build`：切回执行模式，并批准当前 `draft` 计划
+- `/clear-plan`：清空当前计划
 
 常用入口：
 
@@ -218,6 +243,24 @@ agent 可以在受限 `workdir` 中执行文件、搜索、shell 和网页相关
 | `web_fetch` | 用 httpx + BeautifulSoup 抓取 URL 正文 |
 | `compact` | 请求宿主执行与 auto 相同的历史整合流程 |
 
+## Plan / Build Modes
+
+当前 REPL 支持两种工作模式：
+
+### `build`
+
+- 默认模式
+- 正常调用工具、修改代码、运行测试或命令
+- 如果当前 session 中存在已批准计划，执行时会把该计划注入 system prompt 作为执行指南
+
+### `plan`
+
+- 只生成方案，不直接执行代码改动
+- 适合在动手前先看实现步骤、风险点和验证路径
+- 计划会保存在当前 session 的 metadata 中，状态流转为：`draft -> approved -> consumed`
+
+这个模式设计参考了主流 coding agent 的“先规划、再执行”交互，但刻意避免把 planning 做成复杂的运行时控制流，以保持执行主链路稳定。
+
 ## 上下文压缩
 
 为缓解 coding agent 长会话中的 token 膨胀问题，项目实现了三层 context compaction：
@@ -268,6 +311,8 @@ python -m mybot.eval --task-id targeted_patch --workdir .
 - request 数、token、耗时
 - 自动检查结果、修改文件范围与得分
 
+当前内置 12 个任务，现有基线结果已可达到 `12/12` 通过。
+
 ### 测试
 
 项目当前包含多层测试：
@@ -284,6 +329,14 @@ pytest
 mybot -h
 mybot init -h
 ```
+
+当前仓库的完整测试套件包含 `174` 个测试用例，覆盖：
+
+- agent tool loop 与错误恢复
+- Plan/Build 两阶段模式
+- eval loader / runner / checks
+- OpenAI usage 提取与 token tracker 降级显示
+- session / compaction / MCP / transports / desktop tools
 
 ## 项目结构
 
@@ -321,15 +374,17 @@ mybot/
 阅读源码时，建议优先从以下文件开始：
 
 1. `src/mybot/agent.py`：理解主循环、tool use 和 compaction 触发
-2. `src/mybot/cli.py`：理解 REPL、配置向导和会话切换
+2. `src/mybot/cli.py`：理解 REPL、`Tab` 模式切换、Plan/Build 状态流和会话切换
 3. `src/mybot/config.py`：理解配置、system prompt 和 steering 注入
 4. `src/mybot/session.py`：理解会话持久化与历史组织
-5. `src/mybot/eval/`：理解 suite loader、task type、checks 与报告输出
+5. `src/mybot/intent.py`、`src/mybot/planner.py`、`src/mybot/structured.py`：理解规划模式的结构化输出链路
+6. `src/mybot/eval/`：理解 suite loader、task type、checks 与报告输出
 
 ## 其他说明
 
 - **日志行为**：控制台固定输出 `WARNING` 及以上；日志文件若启用，则写入 `DEBUG` 及以上
 - **系统时间**：`system_prompt` 会注入主机本地时间；CLI 在每轮用户输入前重建 system，避免长会话时间陈旧
+- **Token usage**：若 provider 返回 usage，会显示真实 token 与成本估算；若兼容 OpenAI 接口不返回 usage，会显示 `usage unavailable`，而不是误报为 0
 - **UTF-8**：推荐终端使用 UTF-8，以正确显示 Rich 风格输出与 banner
 - **开发者入口**：仓库根目录 `AGENT.md` 用于帮助开发者快速理解项目；运行时实际读取的是 `workdir/AGENTS.md`
 
