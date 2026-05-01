@@ -12,6 +12,9 @@ def format_slash_help(*, mode: str) -> str:
         "/help       显示帮助",
         "/status     查看当前状态",
         "/new        开启新会话",
+        "/plan       生成当前任务计划",
+        "/build      切回 build 模式，并执行已生成计划",
+        "/clear-plan 清空当前计划",
         "/mcp        查看 MCP 状态",
     ]
     if mode == "cli":
@@ -44,6 +47,12 @@ def format_status(
         f"model: {settings.model_id}",
         f"workdir: {settings.workdir}",
     ]
+    plan_status = session.metadata.get("plan_status") if isinstance(session.metadata, dict) else None
+    current_mode = session.metadata.get("mode") if isinstance(session.metadata, dict) else None
+    if current_mode:
+        lines.append(f"agent_mode: {current_mode}")
+    if plan_status:
+        lines.append(f"plan_status: {plan_status}")
     if mode == "cli":
         lines.append(f"stream_output: {settings.stream_output}")
     else:

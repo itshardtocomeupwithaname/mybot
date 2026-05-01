@@ -19,8 +19,8 @@ _DEFAULT_PRICING = (3.0, 15.0)
 
 @dataclass
 class TokenUsage:
-    input_tokens: int = 0
-    output_tokens: int = 0
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 def _format_count(n: int) -> str:
@@ -37,10 +37,15 @@ class TokenTracker:
         self.output_tokens = 0
         self.request_count = 0
         self.model_id = model_id
+        self.has_usage_data = False
 
     def add(self, usage: TokenUsage) -> None:
-        self.input_tokens += usage.input_tokens
-        self.output_tokens += usage.output_tokens
+        if usage.input_tokens is not None:
+            self.input_tokens += usage.input_tokens
+            self.has_usage_data = True
+        if usage.output_tokens is not None:
+            self.output_tokens += usage.output_tokens
+            self.has_usage_data = True
         self.request_count += 1
 
     def _get_pricing(self) -> tuple[float, float]:
@@ -50,12 +55,16 @@ class TokenTracker:
                 return in_p, out_p
         return _DEFAULT_PRICING
 
-    def estimate_cost(self) -> float:
+    def estimate_cost(self) -> float | None:
+        if not self.has_usage_data:
+            return None
         in_p, out_p = self._get_pricing()
         return (self.input_tokens * in_p + self.output_tokens * out_p) / 1_000_000
 
     def format_line(self) -> str:
         cost = self.estimate_cost()
+        if not self.has_usage_data:
+            return f"[dim]📊 in:? · out:? · {self.request_count} req · usage unavailable[/]"
         return (
             f"[dim]📊 in:{_format_count(self.input_tokens)} · "
             f"out:{_format_count(self.output_tokens)} · "

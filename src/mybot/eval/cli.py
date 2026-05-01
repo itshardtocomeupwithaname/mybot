@@ -40,16 +40,17 @@ def main(argv: list[str] | None = None) -> int:
         raise RuntimeError("No eval tasks selected")
     client = create_llm_client(settings)
     started_at = datetime.now().astimezone()
+    output_dir = make_run_output_dir(args.output_dir.resolve(), settings.model_id, started_at)
+    run_root = settings.workdir / "eval_runs" / output_dir.name
     run = run_tasks(
         tasks,
         settings=settings,
         client=client,
-        run_root=settings.workdir,
+        run_root=run_root,
         started_at=started_at,
         selected_suites=list(args.suite),
         selected_tasks=list(args.task_id),
     )
-    output_dir = make_run_output_dir(args.output_dir.resolve(), settings.model_id, started_at)
     run = type(run)(
         run_id=output_dir.name,
         started_at=run.started_at,

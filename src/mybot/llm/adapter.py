@@ -48,8 +48,8 @@ class ToolUseBlock:
 
 @dataclass
 class TokenUsage:
-    input_tokens: int = 0
-    output_tokens: int = 0
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 @dataclass
@@ -422,9 +422,10 @@ def _openai_response_to_llm(response: Any) -> LLMResponse:
 
     finish = choice.finish_reason
     stop = "tool_use" if finish == "tool_calls" else "end_turn"
+    usage_obj = getattr(response, "usage", None)
     usage = TokenUsage(
-        input_tokens=getattr(response.usage, "prompt_tokens", 0),
-        output_tokens=getattr(response.usage, "completion_tokens", 0),
+        input_tokens=getattr(usage_obj, "prompt_tokens", None) if usage_obj is not None else None,
+        output_tokens=getattr(usage_obj, "completion_tokens", None) if usage_obj is not None else None,
     )
     return LLMResponse(content=blocks, stop_reason=stop, usage=usage)
 
@@ -446,13 +447,12 @@ class _OpenAIStream(LLMStream):
         self._consumed = True
 
         for chunk in self._raw_iter:
+            if hasattr(chunk, "usage") and chunk.usage is not None:
+                self._usage = TokenUsage(
+                    input_tokens=getattr(chunk.usage, "prompt_tokens", None),
+                    output_tokens=getattr(chunk.usage, "completion_tokens", None),
+                )
             if not chunk.choices:
-                # Last chunk may have usage only
-                if hasattr(chunk, "usage") and chunk.usage is not None:
-                    self._usage = TokenUsage(
-                        input_tokens=getattr(chunk.usage, "prompt_tokens", 0),
-                        output_tokens=getattr(chunk.usage, "completion_tokens", 0),
-                    )
                 continue
             delta = chunk.choices[0].delta
             finish = chunk.choices[0].finish_reason
@@ -484,6 +484,11 @@ class _OpenAIStream(LLMStream):
             for _ in self.text_stream:
                 pass
 
+        if self._usage.input_tokens is None and self._usage.output_tokens is None:
+            fallback_usage = _extract_openai_usage_fallback(self._raw_iter)
+            if fallback_usage is not None:
+                self._usage = fallback_usage
+
         blocks: list[TextBlock | ToolUseBlock] = []
         if self._text_parts:
             blocks.append(TextBlock(text="".join(self._text_parts)))
@@ -500,6 +505,25 @@ class _OpenAIStream(LLMStream):
 
         stop = "tool_use" if self._finish_reason == "tool_calls" else "end_turn"
         return LLMResponse(content=blocks, stop_reason=stop, usage=self._usage)
+
+
+def _extract_openai_usage_fallback(stream_obj: Any) -> TokenUsage | None:
+    candidates = [
+        getattr(stream_obj, "usage", None),
+        getattr(getattr(stream_obj, "response", None), "usage", None),
+    ]
+    for usage_obj in candidates:
+        if usage_obj is None:
+            continue
+        prompt_tokens = getattr(usage_obj, "prompt_tokens", None)
+        completion_tokens = getattr(usage_obj, "completion_tokens", None)
+        if prompt_tokens is None and completion_tokens is None:
+            continue
+        return TokenUsage(
+            input_tokens=prompt_tokens,
+            output_tokens=completion_tokens,
+        )
+    return None
 
 
 def _is_openai_context_limit(exc: BaseException) -> bool:

@@ -28,7 +28,7 @@ def test_run_task_uses_dispatch_and_checks(monkeypatch, tmp_path: Path, settings
     task_json = Path(__file__).resolve().parents[2] / "eval" / "suites" / "tool_use" / "targeted_patch" / "task.json"
     task = load_task(task_json)
 
-    def fake_dispatch(task, *, settings, client, workspace_path, mcp_manager=None):
+    def fake_dispatch(task, *, settings, client, workspace_path, mcp_manager=None, planning_enabled=False):
         (workspace_path / "app.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
         return TaskExecutionResult(
             workspace_path=workspace_path,

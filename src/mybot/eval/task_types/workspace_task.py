@@ -57,7 +57,8 @@ def _wrap_handlers(raw_handlers, trace: list[ToolCallRecord]):
             def _wrapped(**kwargs):
                 try:
                     output = handler(**kwargs)
-                    trace.append(ToolCallRecord(name=name, input=dict(kwargs), status="success", output_preview=str(output)[:300]))
+                    status = "error" if str(output).startswith("Error:") else "success"
+                    trace.append(ToolCallRecord(name=name, input=dict(kwargs), status=status, output_preview=str(output)[:300]))
                     return output
                 except Exception as exc:
                     trace.append(ToolCallRecord(name=name, input=dict(kwargs), status="error", output_preview=str(exc)[:300]))

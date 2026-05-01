@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Optional
 
 import typer
+from prompt_toolkit import PromptSession
+from prompt_toolkit.key_binding import KeyBindings
 from rich.align import Align
 from rich.console import Console, Group
 from rich.markdown import Markdown
@@ -33,6 +35,8 @@ from mybot.doctor import format_doctor_report, run_doctor
 from mybot.llm.client import create_llm_client
 from mybot.logging_setup import setup_logging
 from mybot.mcp_manager import MCPManager
+from mybot.intent import classify_intent
+from mybot.planner import AgentPlan, create_plan, format_plan_for_system
 from mybot.service import run_service
 from mybot.skills_loader import sync_bundled_into_workspace
 from mybot.slash_commands import format_slash_help, format_status
@@ -66,6 +70,50 @@ app = typer.Typer(
     context_settings={"help_option_names": ["-h", "--help"]},
 )
 console = Console() # 控制台对象
+
+_PLAN_METADATA_KEY = "current_plan"
+_PLAN_STATUS_METADATA_KEY = "plan_status"
+_MODE_METADATA_KEY = "mode"
+
+
+def _current_mode(session: Session) -> str:
+    mode = session.metadata.get(_MODE_METADATA_KEY) if isinstance(session.metadata, dict) else None
+    return str(mode) if isinstance(mode, str) and mode.strip() else "build"
+
+
+def _current_plan_status(session: Session) -> str:
+    status = session.metadata.get(_PLAN_STATUS_METADATA_KEY) if isinstance(session.metadata, dict) else None
+    return str(status) if isinstance(status, str) and status.strip() else "none"
+
+
+def _toggle_agent_mode(session: Session) -> tuple[str, str]:
+    current_mode = _current_mode(session)
+    if current_mode == "build":
+        session.metadata[_MODE_METADATA_KEY] = "plan"
+        return "plan", _current_plan_status(session)
+    if session.metadata.get(_PLAN_STATUS_METADATA_KEY) == "draft":
+        session.metadata[_PLAN_STATUS_METADATA_KEY] = "approved"
+    session.metadata[_MODE_METADATA_KEY] = "build"
+    return "build", _current_plan_status(session)
+
+
+def _prompt_prefix(session: Session) -> str:
+    mode = _current_mode(session).upper()
+    return f"[{mode}] › "
+
+
+def _create_repl_prompt_session(session: Session) -> PromptSession:
+    bindings = KeyBindings()
+
+    @bindings.add("tab")
+    def _(event) -> None:
+        _toggle_agent_mode(session)
+        event.app.invalidate()
+
+    return PromptSession(
+        message=lambda: _prompt_prefix(session),
+        key_bindings=bindings,
+    )
 
 
 def _resolve_cfg_path(config: Optional[Path]) -> Path:
@@ -473,6 +521,95 @@ def _handle_slash_status(query: str, settings: "Settings", session: Session) -> 
     return True
 
 
+def _handle_slash_plan(query: str, *, session: Session, settings, client) -> bool:
+    if query.strip().lower() != "/plan":
+        return False
+    session.metadata[_MODE_METADATA_KEY] = "plan"
+    console.print("[green]已切换到 plan 模式。[/] 接下来输入需求，我会先生成计划，不会直接执行。\n")
+    return True
+
+
+def _handle_slash_clear_plan(query: str, *, session: Session) -> bool:
+    if query.strip().lower() != "/clear-plan":
+        return False
+    session.metadata.pop(_PLAN_METADATA_KEY, None)
+    session.metadata.pop(_PLAN_STATUS_METADATA_KEY, None)
+    session.metadata[_MODE_METADATA_KEY] = "build"
+    console.print("[dim]已清空当前计划。[/]\n")
+    return True
+
+
+def _handle_slash_build(query: str, *, session: Session) -> bool:
+    raw = query.strip().lower()
+    if raw != "/build":
+        return False
+    if session.metadata.get(_PLAN_STATUS_METADATA_KEY) == "draft":
+        session.metadata[_PLAN_STATUS_METADATA_KEY] = "approved"
+    session.metadata[_MODE_METADATA_KEY] = "build"
+    if session.metadata.get(_PLAN_STATUS_METADATA_KEY) == "approved":
+        console.print("[green]已切换到 build 模式，并批准当前计划。[/]\n")
+    else:
+        console.print("[green]已切换到 build 模式。[/]\n")
+    return True
+
+
+def _approved_plan_prompt(session: Session) -> str:
+    raw = session.metadata.get(_PLAN_METADATA_KEY)
+    status = session.metadata.get(_PLAN_STATUS_METADATA_KEY)
+    if status not in {"approved", "consumed"} or not isinstance(raw, dict):
+        return ""
+    try:
+        plan = AgentPlan.model_validate(raw)
+    except Exception:
+        return ""
+    return format_plan_for_system(plan).replace("## Current Plan", "## Approved Plan", 1) + "\nThe user has reviewed and approved this plan. Use it as the execution guide."
+
+
+def _render_plan_for_user(plan: AgentPlan) -> Panel:
+    lines = [f"[bold]目标[/] {plan.goal}", "", "[bold]步骤[/]"]
+    for step in plan.steps:
+        lines.append(f"{step.index}. {step.description}")
+        lines.append(f"   [dim]预期结果：{step.expected_outcome}[/]")
+    if plan.risk_notes:
+        lines.append("")
+        lines.append("[bold]风险提示[/]")
+        for note in plan.risk_notes:
+            lines.append(f"- {note}")
+    return Panel(Text.from_markup("\n".join(lines)), title="[bold bright_cyan]Plan[/]", border_style="cyan", padding=(1, 2))
+
+
+def _last_real_user_message(session: Session) -> str | None:
+    for msg in reversed(session.messages):
+        if msg.get("role") != "user":
+            continue
+        content = msg.get("content")
+        if isinstance(content, str) and content.strip() and not content.strip().startswith("/"):
+            return content.strip()
+    return None
+
+
+def _maybe_generate_plan_in_plan_mode(*, query: str, session: Session, settings, client) -> bool:
+    if _current_mode(session) != "plan":
+        return False
+    try:
+        policy = classify_intent(query, client=client, model_id=settings.model_id)
+        plan = create_plan(
+            client,
+            model_id=settings.model_id,
+            user_goal=query,
+            policy=policy,
+            workspace_hint=str(settings.workdir),
+        )
+    except Exception as exc:
+        console.print(f"[red]Plan failed:[/] {exc}\n")
+        return True
+    session.metadata[_PLAN_METADATA_KEY] = plan.model_dump(mode="json")
+    session.metadata[_PLAN_STATUS_METADATA_KEY] = "draft"
+    console.print(_render_plan_for_user(plan))
+    console.print("\n[dim]如果认可这个方案，请输入[/] [bold]/build[/] [dim]切回执行模式。[/]\n")
+    return True
+
+
 def _handle_slash_new(
     query: str,
     manager: SessionManager,
@@ -644,10 +781,22 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
         "\n",
         ("stream_output: ", "dim"),
         (str(settings.stream_output), "yellow"),
+        "\n",
+        ("mode: ", "dim"),
+        (_current_mode(session), "yellow"),
+        (" · plan: ", "dim"),
+        (_current_plan_status(session), "yellow"),
         "\n\n",
         ("Sessions: ", "dim"),
         ("/session", "bold"),
         (" 列出或切换 · ", "dim"),
+        ("Plan: ", "dim"),
+        ("/plan", "bold"),
+        (" · ", "dim"),
+        ("/build", "bold"),
+        (" · ", "dim"),
+        ("/clear-plan", "bold"),
+        ("\n", "dim"),
         ("Compact: ", "dim"),
         ("/compact", "bold"),
         (" · ", "dim"),
@@ -679,20 +828,18 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
     )
     console.print(Rule(style="dim"))  # 分隔线
     console.print(
-        f"[dim]当前[/] [bold]{session.title}[/] [dim]· chat_id[/] [cyan]{session.key}[/] [dim]·[/] [bold]/session[/] [dim]管理会话[/]\n"
+        f"[dim]当前[/] [bold]{session.title}[/] [dim]· chat_id[/] [cyan]{session.key}[/] [dim]· mode[/] [yellow]{_current_mode(session)}[/] [dim]· plan[/] [yellow]{_current_plan_status(session)}[/] [dim]·[/] [bold]/session[/] [dim]管理会话[/]\n"
     )
 
     tracker = TokenTracker(model_id=settings.model_id)
+    session.metadata.setdefault(_MODE_METADATA_KEY, "build")
+    prompt_session = _create_repl_prompt_session(session)
 
     # 主 REPL 循环
     try:
         while True:
             try:
-                query = Prompt.ask(
-                    "[bold bright_cyan]You[/] [dim]›[/]",
-                    default="",
-                    show_default=False,
-                )
+                query = prompt_session.prompt()
             except (EOFError, KeyboardInterrupt):
                 break
 
@@ -706,6 +853,18 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
                 continue
 
             if _handle_slash_status(query, settings, session):
+                continue
+
+            if _handle_slash_plan(query, session=session, settings=settings, client=client):
+                manager.save(session)
+                continue
+
+            if _handle_slash_build(query, session=session):
+                manager.save(session)
+                continue
+
+            if _handle_slash_clear_plan(query, session=session):
+                manager.save(session)
                 continue
 
             new_result = _handle_slash_new(query, manager, session)
@@ -729,7 +888,14 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
                 session, history = switched
                 continue
 
+            if _maybe_generate_plan_in_plan_mode(query=query, session=session, settings=settings, client=client):
+                manager.save(session)
+                continue
+
             system = system_prompt(settings, mcp_tools=mcp_tools)
+            approved_plan = _approved_plan_prompt(session)
+            if approved_plan:
+                system = system + "\n\n" + approved_plan
             history.append({"role": "user", "content": query})
             if len(history) == 1 and session.title == DEFAULT_SESSION_TITLE:
                 session.title = clip_session_title(query)
@@ -747,6 +913,8 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
                 )
                 if tracker.request_count > 0:
                     console.print("\n" + tracker.format_line())
+                if session.metadata.get(_PLAN_STATUS_METADATA_KEY) == "approved":
+                    session.metadata[_PLAN_STATUS_METADATA_KEY] = "consumed"
             except KeyboardInterrupt:
                 console.print("[dim]⏹ Interrupted.[/]\n")
             except Exception as exc:
