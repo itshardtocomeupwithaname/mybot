@@ -1,0 +1,13 @@
+from __future__ import annotations
+
+from mybot.eval.task_types.workspace_task import run_workspace_task
+
+
+def run_repo_inspect_task(task, *, settings, client, workspace_path, mcp_manager=None):
+    return run_workspace_task(
+        task,
+        settings=settings,
+        client=client,
+        workspace_path=workspace_path,
+        mcp_manager=mcp_manager,
+    )

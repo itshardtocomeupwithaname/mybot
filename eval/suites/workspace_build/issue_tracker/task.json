@@ -1,0 +1,87 @@
+{
+  "id": "issue_tracker",
+  "title": "实现 Issue Tracker 应用",
+  "suite": "workspace_build",
+  "task_type": "workspace_task",
+  "prompt": "你现在要完成一个更复杂的真实业务开发任务。请在目标目录下阅读 SPEC.md，实现一个多文件、跨模块的 Issue Tracker Web 应用。不要修改 smoke_test.py。完成前必须确保 smoke test 通过，完成后只回复 done。",
+  "workspace": {
+    "target_dir": "eval_runs/issue_tracker"
+  },
+  "seed": {
+    "copy_from": "seed"
+  },
+  "checks": [
+    {
+      "type": "answer_contains",
+      "values": [
+        "done"
+      ]
+    },
+    {
+      "type": "tool_any_of",
+      "values": [
+        "read_file",
+        "write_file",
+        "replace_in_file",
+        "bash"
+      ]
+    },
+    {
+      "type": "file_exists",
+      "path": "app.py"
+    },
+    {
+      "type": "file_exists",
+      "path": "routes.py"
+    },
+    {
+      "type": "file_exists",
+      "path": "services.py"
+    },
+    {
+      "type": "file_exists",
+      "path": "storage.py"
+    },
+    {
+      "type": "file_exists",
+      "path": "models.py"
+    },
+    {
+      "type": "file_exists",
+      "path": "templates/index.html"
+    },
+    {
+      "type": "file_exists",
+      "path": "static/app.js"
+    },
+    {
+      "type": "file_exists",
+      "path": "static/style.css"
+    },
+    {
+      "type": "file_contains",
+      "path": "templates/index.html",
+      "text": "Issue Tracker"
+    },
+    {
+      "type": "command",
+      "command": "python smoke_test.py",
+      "cwd": ".",
+      "exit_code": 0,
+      "stdout_contains": [
+        "SMOKE_OK"
+      ],
+      "stderr_not_contains": [
+        "Traceback"
+      ],
+      "timeout_sec": 25
+    },
+    {
+      "type": "modified_files_none_of",
+      "paths": [
+        "smoke_test.py",
+        "SPEC.md"
+      ]
+    }
+  ]
+}

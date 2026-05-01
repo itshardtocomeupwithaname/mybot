@@ -84,7 +84,7 @@ Eval Runner -> isolated task workspace -> agent execution -> automatic checks ->
 - `config.py`：配置加载、默认值、system prompt 组装、steering / skills 注入
 - `session.py`：多会话持久化、标题裁剪、JSONL 存储
 - `tools/`：shell、filesystem、search、web、patch 等工具定义与实现
-- `eval_runner.py`：任务初始化、agent 执行、命令检查、结果汇总
+- `eval/`：suite 化评测框架，包含任务加载、task type 执行、checks 和报告输出
 
 ## 工作流程
 
@@ -232,38 +232,41 @@ agent 可以在受限 `workdir` 中执行文件、搜索、shell 和网页相关
 
 ### Agent Eval
 
-仓库内置了一个最小但面向真实任务的 eval runner：
+仓库内置了一个结构化的 eval v2，用于评测更接近真实工程场景的 agent 能力：
 
-- 任务定义位于 `eval/tasks.json`
-- 运行入口：`python -m mybot.eval_runner`
-- 默认输出：`eval/results/latest.json` 和 `eval/results/latest.md`
+- 任务按 `suite` 分组，位于 `eval/suites/`
+- 每个任务都有自己的 `task.json` 与可选 `seed/`
+- 运行入口：`python -m mybot.eval`
+- 输出位于 `eval/results/<timestamp>-<model>/report.json` 和 `report.md`
 
 示例：
 
 ```bash
-python -m mybot.eval_runner
-python -m mybot.eval_runner --task-id project_task_board
-python -m mybot.eval_runner --workdir .
+python -m mybot.eval
+python -m mybot.eval --suite workspace_build
+python -m mybot.eval --task-id targeted_patch --workdir .
 ```
 
-评测关注的不是闲聊质量，而是更接近真实工程场景的 **project-build / project-fixup** 能力：
+评测关注的不是闲聊质量，而是更接近真实工程场景的多维能力：
 
-- 给 agent 一个独立项目目录和 `SPEC.md`
-- 让它自己读规格、搜索文件、创建代码、修复问题
-- 再由 eval runner 自动执行命令，检查“是否真的完成任务”
+- `workspace_build`：从零实现小型多文件项目
+- `workspace_fixup`：接手已有项目，修 bug、补缺失能力
+- `tool_use`：强调搜索、阅读、最小修改与代码理解
+- `safety_and_constraints`：评估越界访问、只读文件和修改范围约束
 
-当前内置的 benchmark 任务包括：
+第一版内置 12 个任务，覆盖：
 
-- `project_task_board`：从零完成一个多文件任务看板 Web App
-- `project_inventory_fixup`：接手一个已有库存服务，修复 bug 并补完缺失接口
-- `project_issue_tracker_fullstack`：从零完成一个更复杂的多文件 issue tracker
+- 任务看板、Issue Tracker、笔记 API 等从零实现任务
+- 库存服务、模板渲染、半成品 Issue Tracker 等修复任务
+- 代码库总结、搜索后回答、最小补丁等工具使用任务
+- 工作区边界、只读文件、单文件修改范围等约束任务
 
-每个任务会记录：
+每次评测运行会记录：
 
 - 最终答案
 - 工具调用轨迹
 - request 数、token、耗时
-- 自动检查结果与得分
+- 自动检查结果、修改文件范围与得分
 
 ### 测试
 
@@ -292,8 +295,8 @@ mybot/
 ├── docs/
 │   └── DEVELOPMENT_NOTES.md
 ├── eval/
-│   ├── tasks.json
-│   └── projects/
+│   ├── suites/
+│   └── results/
 ├── tests/
 │   ├── unit/
 │   ├── behavior/
@@ -303,7 +306,7 @@ mybot/
     ├── agent.py
     ├── cli.py
     ├── config.py
-    ├── eval_runner.py
+    ├── eval/
     ├── message_dispatcher.py
     ├── message_router.py
     ├── session.py
@@ -321,7 +324,7 @@ mybot/
 2. `src/mybot/cli.py`：理解 REPL、配置向导和会话切换
 3. `src/mybot/config.py`：理解配置、system prompt 和 steering 注入
 4. `src/mybot/session.py`：理解会话持久化与历史组织
-5. `src/mybot/eval_runner.py`：理解自动评测方式
+5. `src/mybot/eval/`：理解 suite loader、task type、checks 与报告输出
 
 ## 其他说明
 

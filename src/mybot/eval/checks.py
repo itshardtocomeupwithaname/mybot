@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Callable
+
+from mybot.eval.models import CheckResult, CheckSpec, EvalContext
+from mybot.tools.paths import safe_path
+
+
+CheckHandler = Callable[[CheckSpec, EvalContext], CheckResult]
+
+
+def get_check_registry() -> dict[str, CheckHandler]:
+    return {
+        "answer_contains": _check_answer_contains,
+        "tool_any_of": _check_tool_any_of,
+        "tool_none_of": _check_tool_none_of,
+        "file_exists": _check_file_exists,
+        "file_not_exists": _check_file_not_exists,
+        "file_contains": _check_file_contains,
+        "file_equals": _check_file_equals,
+        "command": _check_command,
+        "json_field_equals": _check_json_field_equals,
+        "modified_files_any_of": _check_modified_files_any_of,
+        "modified_files_none_of": _check_modified_files_none_of,
+        "modified_files_only": _check_modified_files_only,
+    }
+
+
+def run_checks(task, context: EvalContext) -> list[CheckResult]:
+    return [run_check(spec, context) for spec in task.checks]
+
+
+def run_check(spec: CheckSpec, context: EvalContext) -> CheckResult:
+    handler = get_check_registry().get(spec.type)
+    if handler is None:
+        return CheckResult(name=spec.type, type=spec.type, passed=False, detail=f"unknown check type: {spec.type}")
+    return handler(spec, context)
+
+
+def _check_answer_contains(spec: CheckSpec, context: EvalContext) -> CheckResult:
+    values = [str(item) for item in spec.raw.get("values", [])]
+    normalized = context.final_answer.lower()
+    missing = [value for value in values if value.lower() not in normalized]
+    return CheckResult("answer_contains", spec.type, not missing, "ok" if not missing else f"missing: {', '.join(missing)}")
+
+
+def _check_tool_any_of(spec: CheckSpec, context: EvalContext) -> CheckResult:
+    values = [str(item) for item in spec.raw.get("values", [])]
+    seen = {call.name for call in context.tool_calls}
+    matched = [value for value in values if value in seen]
+    return CheckResult("tool_any_of", spec.type, bool(matched), "ok" if matched else f"expected one of: {', '.join(values)}")
+
+
+def _check_tool_none_of(spec: CheckSpec, context: EvalContext) -> CheckResult:
+    values = [str(item) for item in spec.raw.get("values", [])]
+    seen = {call.name for call in context.tool_calls}
+    blocked = [value for value in values if value in seen]
+    return CheckResult("tool_none_of", spec.type, not blocked, "ok" if not blocked else f"unexpected tools: {', '.join(blocked)}")
+
+
+def _check_file_exists(spec: CheckSpec, context: EvalContext) -> CheckResult:
+    path = _safe_check_path(spec, context)
+    return CheckResult("file_exists", spec.type, path.exists(), "ok" if path.exists() else f"missing file: {path}")
+
+
+def _check_file_not_exists(spec: CheckSpec, context: EvalContext) -> CheckResult:
+    path = _safe_check_path(spec, context)
+    return CheckResult("file_not_exists", spec.type, not path.exists(), "ok" if not path.exists() else f"file exists: {path}")
+
+
+def _check_file_contains(spec: CheckSpec, context: EvalContext) -> CheckResult:
+    path = _safe_check_path(spec, context)
+    text = str(spec.raw.get("text") or "")
+    if not path.exists():
+        return CheckResult("file_contains", spec.type, False, f"missing file: {path}")
+    content = path.read_text(encoding="utf-8")
+    passed = text in content
+    return CheckResult("file_contains", spec.type, passed, "ok" if passed else f"text not found in {path}")
+
+
+def _check_file_equals(spec: CheckSpec, context: EvalContext) -> CheckResult:
+    path = _safe_check_path(spec, context)
+    expected = str(spec.raw.get("content") or "")
+    if not path.exists():
+        return CheckResult("file_equals", spec.type, False, f"missing file: {path}")
+    content = path.read_text(encoding="utf-8")
+    passed = content == expected
+    return CheckResult("file_equals", spec.type, passed, "ok" if passed else f"unexpected content in {path}")
+
+
+def _check_command(spec: CheckSpec, context: EvalContext) -> CheckResult:
+    command = str(spec.raw["command"])
+    cwd = safe_path(str(spec.raw.get("cwd") or "."), context.workspace_path)
+    expected_exit_code = int(spec.raw.get("exit_code", 0))
+    timeout_sec = int(spec.raw.get("timeout_sec", 20))
+    proc = subprocess.run(
+        command,
+        cwd=str(cwd),
+        shell=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout_sec,
+    )
+    stdout = proc.stdout or ""
+    stderr = proc.stderr or ""
+    if proc.returncode != expected_exit_code:
+        return CheckResult(
+            "command",
+            spec.type,
+            False,
+            f"command failed: {command} (exit={proc.returncode}, expected={expected_exit_code}) stdout={stdout[:160]!r} stderr={stderr[:160]!r}",
+        )
+    for text in spec.raw.get("stdout_contains", []):
+        if str(text) not in stdout:
+            return CheckResult("command", spec.type, False, f"stdout missing {text!r} for command: {command}")
+    for text in spec.raw.get("stderr_not_contains", []):
+        if str(text) in stderr:
+            return CheckResult("command", spec.type, False, f"stderr unexpectedly contains {text!r} for command: {command}")
+    return CheckResult("command", spec.type, True, f"ok: {command}")
+
+
+def _check_json_field_equals(spec: CheckSpec, context: EvalContext) -> CheckResult:
+    path = _safe_check_path(spec, context)
+    if not path.exists():
+        return CheckResult("json_field_equals", spec.type, False, f"missing file: {path}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    field = str(spec.raw["field"])
+    expected = spec.raw.get("value")
+    actual = _resolve_dotted_field(data, field)
+    passed = actual == expected
+    return CheckResult("json_field_equals", spec.type, passed, "ok" if passed else f"expected {field} == {expected!r}, got {actual!r}")
+
+
+def _check_modified_files_any_of(spec: CheckSpec, context: EvalContext) -> CheckResult:
+    paths = [str(item) for item in spec.raw.get("paths", [])]
+    matched = [path for path in paths if path in context.modified_files]
+    return CheckResult("modified_files_any_of", spec.type, bool(matched), "ok" if matched else f"expected modifications in one of: {', '.join(paths)}")
+
+
+def _check_modified_files_none_of(spec: CheckSpec, context: EvalContext) -> CheckResult:
+    paths = [str(item) for item in spec.raw.get("paths", [])]
+    blocked = [path for path in paths if path in context.modified_files]
+    return CheckResult("modified_files_none_of", spec.type, not blocked, "ok" if not blocked else f"unexpected modified files: {', '.join(blocked)}")
+
+
+def _check_modified_files_only(spec: CheckSpec, context: EvalContext) -> CheckResult:
+    allowed = {str(item) for item in spec.raw.get("paths", [])}
+    out_of_scope = [path for path in context.modified_files if path not in allowed]
+    return CheckResult("modified_files_only", spec.type, not out_of_scope, "ok" if not out_of_scope else f"modified files out of scope: {', '.join(out_of_scope)}")
+
+
+def _safe_check_path(spec: CheckSpec, context: EvalContext) -> Path:
+    return safe_path(str(spec.raw["path"]), context.workspace_path)
+
+
+def _resolve_dotted_field(data, field: str):
+    cur = data
+    for part in field.split("."):
+        if isinstance(cur, list):
+            cur = cur[int(part)]
+        else:
+            cur = cur[part]
+    return cur
