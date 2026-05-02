@@ -1,5 +1,5 @@
 from mybot.intent import IntentType, IntentPolicy
-from mybot.planner import AgentPlan, create_plan, format_plan_for_system
+from mybot.planner import AgentPlan, create_plan, create_plan_text, format_plan_for_system, parse_plan_text
 from tests.helpers import FakeLLMClient, text_response
 
 
@@ -24,6 +24,34 @@ def test_create_plan_returns_structured_plan():
     plan = create_plan(client, model_id="m", user_goal="修复测试", policy=_policy(), workspace_hint=".")
     assert plan.goal == "修复测试"
     assert plan.steps[0].description == "读规格"
+
+
+def test_create_plan_text_streams_human_readable_plan():
+    chunks: list[str] = []
+    client = FakeLLMClient([
+        text_response("目标：修复测试\n\n步骤：\n1. 读规格\n2. 修改代码\n\n风险提示：\n- 不要改测试")
+    ])
+    text = create_plan_text(
+        client,
+        model_id="m",
+        user_goal="修复测试",
+        policy=_policy(),
+        workspace_hint=".",
+        on_text=chunks.append,
+    )
+    assert "目标：修复测试" in text
+    assert chunks
+
+
+def test_parse_plan_text_returns_structured_plan():
+    client = FakeLLMClient([
+        text_response(
+            '{"goal":"修复测试","steps":[{"index":1,"description":"读规格","expected_outcome":"明确要求","suggested_tools":[]}],"risk_notes":["不要改测试"]}'
+        )
+    ])
+    plan = parse_plan_text(client, model_id="m", plan_text="目标：修复测试")
+    assert plan.goal == "修复测试"
+    assert plan.risk_notes == ["不要改测试"]
 
 
 def test_format_plan_for_system_includes_steps_and_risks():

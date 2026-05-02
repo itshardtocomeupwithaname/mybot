@@ -36,7 +36,7 @@ from mybot.llm.client import create_llm_client
 from mybot.logging_setup import setup_logging
 from mybot.mcp_manager import MCPManager
 from mybot.intent import classify_intent
-from mybot.planner import AgentPlan, create_plan, format_plan_for_system
+from mybot.planner import AgentPlan, create_plan_text, format_plan_for_system, parse_plan_text
 from mybot.service import run_service
 from mybot.skills_loader import sync_bundled_into_workspace
 from mybot.slash_commands import format_slash_help, format_status
@@ -593,20 +593,27 @@ def _maybe_generate_plan_in_plan_mode(*, query: str, session: Session, settings,
         return False
     try:
         policy = classify_intent(query, client=client, model_id=settings.model_id)
-        plan = create_plan(
+        console.print("[bold bright_magenta]Assistant[/] [dim]›[/] ", end="")
+        plan_text = create_plan_text(
             client,
             model_id=settings.model_id,
             user_goal=query,
             policy=policy,
             workspace_hint=str(settings.workdir),
+            on_text=lambda chunk: console.print(chunk, end="", highlight=False, soft_wrap=True),
+        )
+        console.print()
+        plan = parse_plan_text(
+            client,
+            model_id=settings.model_id,
+            plan_text=plan_text,
         )
     except Exception as exc:
         console.print(f"[red]Plan failed:[/] {exc}\n")
         return True
     session.metadata[_PLAN_METADATA_KEY] = plan.model_dump(mode="json")
     session.metadata[_PLAN_STATUS_METADATA_KEY] = "draft"
-    console.print(_render_plan_for_user(plan))
-    console.print("\n[dim]如果认可这个方案，请输入[/] [bold]/build[/] [dim]切回执行模式。[/]\n")
+    console.print("\n[dim]计划已保存为 draft。若认可，请按[/] [bold]Tab[/] [dim]或输入[/] [bold]/build[/] [dim]切回执行模式。[/]\n")
     return True
 
 

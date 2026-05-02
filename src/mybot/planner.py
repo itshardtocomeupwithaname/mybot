@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from pydantic import BaseModel, Field
 
 from mybot.intent import IntentPolicy
@@ -18,6 +20,73 @@ class AgentPlan(BaseModel):
     goal: str
     steps: list[PlanStep]
     risk_notes: list[str] = Field(default_factory=list)
+
+
+def create_plan_text(
+    client: LLMClient,
+    *,
+    model_id: str,
+    user_goal: str,
+    policy: IntentPolicy,
+    workspace_hint: str,
+    on_text: Callable[[str], None] | None = None,
+) -> str:
+    system = """You are in plan mode for a local coding assistant.
+Do not execute or claim code changes. Produce a concise Chinese implementation plan for the user's goal.
+Use this format:
+目标：...
+
+步骤：
+1. ...
+2. ...
+
+风险提示：
+- ...
+
+If there are no special risks, omit the risk section."""
+    content = (
+        f"Goal:\n{user_goal}\n\n"
+        f"Intent: {policy.intent.value}\n"
+        f"Reason: {policy.reason}\n"
+        f"Workspace hint:\n{workspace_hint}"
+    )
+    stream = client.stream_create(
+        model=model_id,
+        system=system,
+        messages=[{"role": "user", "content": content}],
+        tools=[],
+        max_tokens=1024,
+    )
+    parts: list[str] = []
+    try:
+        for chunk in stream.text_stream:
+            parts.append(chunk)
+            if on_text is not None:
+                on_text(chunk)
+        response = stream.get_final_response()
+        text = "".join(parts).strip()
+        return text or _response_text(response)
+    finally:
+        stream.cleanup()
+
+
+def parse_plan_text(
+    client: LLMClient,
+    *,
+    model_id: str,
+    plan_text: str,
+) -> AgentPlan:
+    system = """Convert the following Chinese plan text into JSON matching the AgentPlan schema.
+Keep the goal, ordered steps, expected outcomes, and risk notes. Return only JSON."""
+    return create_structured(
+        client,
+        model=model_id,
+        system=system,
+        messages=[{"role": "user", "content": plan_text}],
+        schema=AgentPlan,
+        max_tokens=1024,
+        retries=1,
+    )
 
 
 def create_plan(
@@ -90,3 +159,11 @@ Keep the original goal, incorporate new evidence, avoid repeating completed work
         max_tokens=1024,
         retries=1,
     )
+
+
+def _response_text(response) -> str:
+    parts: list[str] = []
+    for block in response.content:
+        if getattr(block, "type", None) == "text":
+            parts.append(getattr(block, "text", ""))
+    return "".join(parts).strip()

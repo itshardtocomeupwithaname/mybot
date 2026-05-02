@@ -25,9 +25,13 @@ def test_explicit_plan_then_build_flow(monkeypatch, settings):
         lambda query, client, model_id: None,
     )
     monkeypatch.setattr(
-        "mybot.cli.create_plan",
-        lambda client, model_id, user_goal, policy, workspace_hint: AgentPlan(
-            goal=user_goal,
+        "mybot.cli.create_plan_text",
+        lambda client, model_id, user_goal, policy, workspace_hint, on_text=None: "目标：帮我修复库存服务\n\n步骤：\n1. 阅读规格\n2. 实现并验证\n\n风险提示：\n- 不要修改 smoke_test.py",
+    )
+    monkeypatch.setattr(
+        "mybot.cli.parse_plan_text",
+        lambda client, model_id, plan_text: AgentPlan(
+            goal="帮我修复库存服务",
             steps=[
                 {
                     "index": 1,
