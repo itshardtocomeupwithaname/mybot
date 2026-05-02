@@ -33,6 +33,8 @@ def test_prompt_prefix_reflects_mode():
     from mybot.cli import _MODE_METADATA_KEY, _prompt_prefix
 
     session = Session.empty("chat-1")
-    assert _prompt_prefix(session) == "[BUILD] › "
+    assert "[BUILD]" in _prompt_prefix(session)
+    assert "\x1b[34m" in _prompt_prefix(session)
     session.metadata[_MODE_METADATA_KEY] = "plan"
-    assert _prompt_prefix(session) == "[PLAN] › "
+    assert "[PLAN]" in _prompt_prefix(session)
+    assert "\x1b[33m" in _prompt_prefix(session)

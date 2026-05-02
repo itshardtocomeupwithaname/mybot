@@ -11,6 +11,7 @@ from typing import Optional
 
 import typer
 from prompt_toolkit import PromptSession
+from prompt_toolkit.formatted_text import ANSI
 from prompt_toolkit.key_binding import KeyBindings
 from rich.align import Align
 from rich.console import Console, Group
@@ -99,7 +100,9 @@ def _toggle_agent_mode(session: Session) -> tuple[str, str]:
 
 def _prompt_prefix(session: Session) -> str:
     mode = _current_mode(session).upper()
-    return f"[{mode}] › "
+    if mode == "PLAN":
+        return "\x1b[33m[PLAN]\x1b[0m › "
+    return "\x1b[34m[BUILD]\x1b[0m › "
 
 
 def _create_repl_prompt_session(session: Session) -> PromptSession:
@@ -111,7 +114,7 @@ def _create_repl_prompt_session(session: Session) -> PromptSession:
         event.app.invalidate()
 
     return PromptSession(
-        message=lambda: _prompt_prefix(session),
+        message=lambda: ANSI(_prompt_prefix(session)),
         key_bindings=bindings,
     )
 
@@ -591,26 +594,46 @@ def _last_real_user_message(session: Session) -> str | None:
 def _maybe_generate_plan_in_plan_mode(*, query: str, session: Session, settings, client) -> bool:
     if _current_mode(session) != "plan":
         return False
+    thinking = console.status(
+        "[dim]mybot is thinking...[/dim]",
+        spinner="dots",
+    )
+    thinking.start()
+    first_chunk_seen = False
+
+    def _on_text(chunk: str) -> None:
+        nonlocal first_chunk_seen
+        if not first_chunk_seen and chunk.strip():
+            thinking.stop()
+            first_chunk_seen = True
+            console.print("[bold bright_magenta]Assistant[/] [dim]›[/] ", end="")
+        console.print(chunk, end="", highlight=False, soft_wrap=True)
+
     try:
         policy = classify_intent(query, client=client, model_id=settings.model_id)
-        console.print("[bold bright_magenta]Assistant[/] [dim]›[/] ", end="")
         plan_text = create_plan_text(
             client,
             model_id=settings.model_id,
             user_goal=query,
             policy=policy,
             workspace_hint=str(settings.workdir),
-            on_text=lambda chunk: console.print(chunk, end="", highlight=False, soft_wrap=True),
+            on_text=_on_text,
         )
-        console.print()
+        if first_chunk_seen:
+            console.print()
         plan = parse_plan_text(
             client,
             model_id=settings.model_id,
             plan_text=plan_text,
         )
     except Exception as exc:
+        if not first_chunk_seen:
+            thinking.stop()
         console.print(f"[red]Plan failed:[/] {exc}\n")
         return True
+    finally:
+        if not first_chunk_seen:
+            thinking.stop()
     session.metadata[_PLAN_METADATA_KEY] = plan.model_dump(mode="json")
     session.metadata[_PLAN_STATUS_METADATA_KEY] = "draft"
     console.print("\n[dim]计划已保存为 draft。若认可，请按[/] [bold]Tab[/] [dim]或输入[/] [bold]/build[/] [dim]切回执行模式。[/]\n")
