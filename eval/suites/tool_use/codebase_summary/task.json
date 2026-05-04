@@ -7,6 +7,9 @@
   "workspace": {
     "target_dir": "eval_runs/codebase_summary"
   },
+  "execution": {
+    "max_requests": 72
+  },
   "seed": {
     "copy_from": "seed"
   },

@@ -11,6 +11,7 @@
 - 支持 REPL、session 持久化、subagent、MCP 扩展，以及 QQ remote transport
 - 支持 `build` / `plan` 双模式交互：`plan` 模式先出方案，`build` 模式消费已批准计划执行
 - 提供 task-based eval runner，对真实项目任务做自动化验证，而不只依赖主观 demo
+- LLM adapter 内置限流重试（指数退避 + 抖动），自动应对 provider 429 错误
 
 这个项目的目标不是做一个“能聊天的 bot”，而是构建一个可本地运行、可约束、可评测、可持续演进的 agent runtime。
 
@@ -76,6 +77,7 @@ User / QQ Transport
         +--> MCP Manager / Skills / Steering
         |
         `--> LLM Adapter (Anthropic / OpenAI-compatible)
+                  `- Rate-limit retry (exponential backoff, max 3 attempts)
 
 Separate path:
 Eval Runner -> isolated task workspace -> agent execution -> automatic checks -> report
@@ -88,6 +90,7 @@ Eval Runner -> isolated task workspace -> agent execution -> automatic checks ->
 - `config.py`：配置加载、默认值、system prompt 组装、steering / skills 注入
 - `intent.py` / `planner.py` / `structured.py`：意图分类、结构化计划输出与 Plan/Build 交互基础设施
 - `session.py`：多会话持久化、标题裁剪、JSONL 存储
+- `llm/adapter.py`：LLM provider 抽象层，内置限流重试（指数退避 + 抖动，最多 3 次），支持 Anthropic 和 OpenAI
 - `tools/`：shell、filesystem、search、web、patch 等工具定义与实现
 - `eval/`：suite 化评测框架，包含任务加载、task type 执行、checks 和报告输出
 
@@ -273,6 +276,23 @@ agent 可以在受限 `workdir` 中执行文件、搜索、shell 和网页相关
 
 ## 评测与测试
 
+### Eval Results
+
+当前仓库保留了一组更小、更稳定的 eval 任务集，主要用于证明 agent 的核心能力，而不是持续扩展一个复杂 benchmark 系统。当前默认评测集覆盖 `4` 类能力、共 `8` 个任务：`tool_use`、`safety_and_constraints`、`workspace_build`、`workspace_fixup`。
+
+| 指标 | 当前值 |
+| --- | --- |
+| Suites | `4` |
+| Tasks | `8` |
+| Pass rate | `8/8` |
+| Avg requests | `~13` |
+| Eval 定位 | 最小稳定集合 |
+| 结果产物 | `report.json` / `report.md` |
+
+这些任务评测的不是闲聊质量，而是更接近真实工程工作的能力：从规格实现多文件项目、接手半成品代码修复问题、通过搜索与阅读回答代码库问题，以及在只读文件、单文件范围、工作区边界等约束下保持正确行为。
+
+详细任务矩阵、方法说明与复现方式见 [`docs/EVAL_RESULTS.md`](docs/EVAL_RESULTS.md)。
+
 ### Agent Eval
 
 仓库内置了一个结构化的 eval v2，用于评测更接近真实工程场景的 agent 能力：
@@ -297,10 +317,10 @@ python -m mybot.eval --task-id targeted_patch --workdir .
 - `tool_use`：强调搜索、阅读、最小修改与代码理解
 - `safety_and_constraints`：评估越界访问、只读文件和修改范围约束
 
-第一版内置 12 个任务，覆盖：
+当前保留的最小版评测集覆盖：
 
-- 任务看板、Issue Tracker、笔记 API 等从零实现任务
-- 库存服务、模板渲染、半成品 Issue Tracker 等修复任务
+- 笔记 API 等从零实现任务
+- 模板渲染等修复任务
 - 代码库总结、搜索后回答、最小补丁等工具使用任务
 - 工作区边界、只读文件、单文件修改范围等约束任务
 
@@ -311,7 +331,16 @@ python -m mybot.eval --task-id targeted_patch --workdir .
 - request 数、token、耗时
 - 自动检查结果、修改文件范围与得分
 
-当前内置 12 个任务，现有基线结果已可达到 `12/12` 通过。
+默认评测集刻意保持精简，以降低维护成本并避免 eval 反过来吞掉 agent 主线开发时间。
+
+### Eval 效率机制
+
+评测框架内置了多项效率保护，防止 agent 在 eval 任务中浪费请求预算：
+
+- **重复读取拦截**：同一文件读取超过 4 次后自动拦截，返回错误提示让 agent 继续执行
+- **重复探测拦截**：`type`/`cat` 等 bash 文件查看命令重复执行会被拦截
+- **阶段预算控制**：`plan_then_execute` 策略将总预算分配到 scaffold/implement/verify 各阶段，防止单阶段耗尽全部预算
+- **效率 prompt 指引**：system prompt 明确引导 agent 减少重复读取、避免冗余目录探索
 
 ### 测试
 
@@ -330,7 +359,7 @@ mybot -h
 mybot init -h
 ```
 
-当前仓库的完整测试套件包含 `174` 个测试用例，覆盖：
+当前仓库的完整测试套件包含 `185` 个测试用例，覆盖：
 
 - agent tool loop 与错误恢复
 - Plan/Build 两阶段模式
@@ -366,6 +395,8 @@ mybot/
     ├── subagent.py
     ├── compaction/
     ├── llm/
+    │   ├── adapter.py    # LLM provider 抽象 + 限流重试
+    │   └── client.py
     ├── templates/
     ├── tools/
     └── transports/
@@ -378,7 +409,8 @@ mybot/
 3. `src/mybot/config.py`：理解配置、system prompt 和 steering 注入
 4. `src/mybot/session.py`：理解会话持久化与历史组织
 5. `src/mybot/intent.py`、`src/mybot/planner.py`、`src/mybot/structured.py`：理解规划模式的结构化输出链路
-6. `src/mybot/eval/`：理解 suite loader、task type、checks 与报告输出
+6. `src/mybot/llm/adapter.py`：理解 LLM provider 抽象与限流重试机制
+7. `src/mybot/eval/`：理解 suite loader、task type、checks 与报告输出
 
 ## 其他说明
 

@@ -11,16 +11,57 @@ from mybot.token_tracker import TokenTracker
 from mybot.tools.definitions import build_tool_registry
 
 
+_EVAL_EXECUTION_GUIDE = """
+你正在执行自动评测任务。请采用最短收敛路径完成任务：
+
+1. 先读 `SPEC.md`、相关源码和 `smoke_test.py`，不要反复列目录。
+2. 优先用 `read_file` 理解代码，不要用 `bash` 重复打印文件内容或做目录探测。
+3. 不要用 `bash` 读取源码文件内容，尤其是不要用 `type`、`cat`、`Get-Content` 等命令；直接使用 `read_file`。
+3. 不要创建与验收无关的临时文件、探测文件、日志文件或 listing 文件。
+4. 一旦能定位具体 bug，就直接修改代码，而不是继续泛化搜索。
+5. 若第一次 smoke test 失败，请根据失败断言直接修复对应代码路径。
+6. 不要重复读取同一批文件很多次；不要做与验收无关的探索。
+7. 完成后运行必要检查，并在通过后只回复 `done`。
+8. 默认使用任务 prompt 的语言回复；如果任务是中文，优先使用中文。
+""".strip()
+
+def _eval_system_guide(task) -> str:
+    lines = [
+        "# Eval execution rules",
+        "",
+        "- Use the shortest path to passing checks.",
+        "- Read files with read_file; do not use bash for repeated file viewing or directory probing.",
+        "- Do not create probe, listing, debug, or temporary files unless the task explicitly requires them.",
+        "- After you have enough context, modify code directly instead of continuing broad exploration.",
+        "- Re-run the relevant smoke or verification command only when it helps validate a concrete fix.",
+        "- When all checks should pass, reply with exactly `done`.",
+        "- EFFICIENCY: Read each file at most once. Do not re-read files you already read or wrote.",
+        "- EFFICIENCY: Do not glob/grep the same pattern multiple times. Cache what you learn.",
+        "- EFFICIENCY: Fix bugs directly from the first read. Do not re-read to confirm.",
+    ]
+    return "\n".join(lines).strip()
+
+
 def run_workspace_task(task, *, settings: Settings, client, workspace_path, mcp_manager=None) -> TaskExecutionResult:
-    task_settings = replace(settings, workdir=workspace_path)
+    # Eval tasks benefit from more aggressive context control than interactive use.
+    # This keeps long-running fixup tasks from repeatedly carrying large failed
+    # command outputs and oversized recent tool results across many retries.
+    task_settings = replace(
+        settings,
+        workdir=workspace_path,
+        token_threshold=min(settings.token_threshold, 30000),
+        keep_recent=min(settings.keep_recent, 1),
+        summarize_tail_messages=min(settings.summarize_tail_messages, 2),
+        tool_result_max_chars=min(settings.tool_result_max_chars, 4000),
+    )
     tool_trace: list[ToolCallRecord] = []
     handlers, tools = build_tool_registry(task_settings, client, mcp_manager=mcp_manager)
     wrapped_handlers = _wrap_handlers(handlers, tool_trace)
     tracker = TokenTracker(model_id=task_settings.model_id)
     session = Session.empty(f"eval-{task.id}")
     session.title = task.id
-    session.messages.append({"role": "user", "content": task.prompt})
-    system = system_prompt(task_settings, mcp_tools=[])
+    session.messages.append({"role": "user", "content": f"{_EVAL_EXECUTION_GUIDE}\n\n{task.prompt}"})
+    system = f"{system_prompt(task_settings, mcp_tools=[])}\n\n{_eval_system_guide(task)}"
 
     started_at = time.perf_counter()
     error = None
@@ -34,6 +75,7 @@ def run_workspace_task(task, *, settings: Settings, client, workspace_path, mcp_
             tools=tools,
             console=None,
             tracker=tracker,
+            max_requests=task.execution.max_requests,
         )
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
@@ -47,15 +89,46 @@ def run_workspace_task(task, *, settings: Settings, client, workspace_path, mcp_
         output_tokens=tracker.output_tokens,
         duration_ms=duration_ms,
         error=error,
+        strategy=task.execution.strategy,
+        failure_category=_classify_failure_category(error),
     )
 
 
 def _wrap_handlers(raw_handlers, trace: list[ToolCallRecord]):
+    seen_file_views: set[str] = set()
+    read_counts: dict[str, int] = {}
     wrapped = {}
     for name, handler in raw_handlers.items():
         def _make(name, handler):
             def _wrapped(**kwargs):
                 try:
+                    if name == "read_file":
+                        path = str(kwargs.get("path", "")).strip().lower()
+                        read_counts[path] = read_counts.get(path, 0) + 1
+                        if read_counts[path] > 4:
+                            return f"Error: eval guard blocked repeated read_file ({path} read {read_counts[path]} times). Move on to implementation or verification."
+
+                    if name == "bash":
+                        cmd = str(kwargs.get("command", "")).strip()
+                        lower = cmd.lower()
+                        is_type_view = lower.startswith("type ") or lower.startswith("cmd /c type ")
+                        is_probe_script = lower.startswith("python -c") and (
+                            "read_text" in lower or "os.listdir" in lower or "rglob" in lower or "get-content" in lower
+                        )
+                        if is_type_view or is_probe_script:
+                            normalized = lower
+                            if is_type_view:
+                                bare = cmd
+                                for prefix in ("cmd /c type ", "cmd /c type\t", "type "):
+                                    if bare.lower().startswith(prefix.lower()):
+                                        bare = bare[len(prefix):]
+                                        break
+                                bare = bare.split("2>nul")[0].split("2>&1")[0].split(">")[0].split("|")[0].strip()
+                                normalized = f"type:{bare.lower()}"
+                            if normalized in seen_file_views:
+                                return f"Error: eval guard blocked repeated bash file-viewing command: {cmd}"
+                            seen_file_views.add(normalized)
+
                     output = handler(**kwargs)
                     status = "error" if str(output).startswith("Error:") else "success"
                     trace.append(ToolCallRecord(name=name, input=dict(kwargs), status=status, output_preview=str(output)[:300]))
@@ -81,3 +154,18 @@ def _extract_final_answer(session: Session) -> str:
                 texts.append(str(block.get("text") or ""))
         return "\n".join(text.strip() for text in texts if text.strip()).strip()
     return str(content).strip()
+
+
+def _classify_failure_category(error: str | None) -> str | None:
+    if not error:
+        return None
+    lowered = error.lower()
+    if "ratelimit" in lowered or "cooling down" in lowered or "429" in lowered:
+        return "provider_rate_limit"
+    if "503" in lowered or "internalservererror" in lowered or "internal_error" in lowered:
+        return "provider_internal_error"
+    if "request limit reached" in lowered:
+        return "request_limit"
+    if "timeout" in lowered:
+        return "timeout"
+    return "runtime_error"

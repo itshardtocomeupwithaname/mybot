@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import re
+import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Iterator
+from typing import Any, Iterator, TypeVar
 
 log = logging.getLogger(__name__)
 
@@ -83,6 +86,49 @@ class ContextLimitError(Exception):
     def __init__(self, message: str, reported_cap: int | None = None) -> None:
         super().__init__(message)
         self.reported_cap = reported_cap
+
+
+# ---------------------------------------------------------------------------
+# Rate-limit retry helper
+# ---------------------------------------------------------------------------
+
+T = TypeVar("T")
+
+_RATE_LIMIT_MAX_RETRIES = 3
+_RATE_LIMIT_BASE_DELAY = 1.0
+_RATE_LIMIT_MAX_DELAY = 30.0
+
+
+def _is_rate_limit_error(exc: BaseException) -> bool:
+    """Check if an exception is a rate-limit error from either SDK."""
+    type_name = type(exc).__name__
+    if type_name == "RateLimitError":
+        return True
+    s = str(exc).lower()
+    return "429" in s or "rate limit" in s or "too many requests" in s
+
+
+def _retry_on_rate_limit(
+    fn: Callable[[], T],
+    *,
+    max_retries: int = _RATE_LIMIT_MAX_RETRIES,
+    base_delay: float = _RATE_LIMIT_BASE_DELAY,
+) -> T:
+    """Call *fn* with retry-on-429 and exponential back-off + jitter."""
+    for attempt in range(max_retries + 1):
+        try:
+            return fn()
+        except Exception as exc:
+            if not _is_rate_limit_error(exc) or attempt == max_retries:
+                raise
+            delay = min(base_delay * (2 ** attempt), _RATE_LIMIT_MAX_DELAY) + random.uniform(0, 0.5)
+            log.warning(
+                "Rate limited, retrying in %.1fs (attempt %d/%d)",
+                delay, attempt + 1, max_retries,
+            )
+            time.sleep(delay)
+    # Unreachable, but satisfies type checker.
+    raise RuntimeError("unreachable")
 
 
 # ---------------------------------------------------------------------------
@@ -216,8 +262,8 @@ class AnthropicAdapter(LLMClient):
     ) -> _AnthropicStream:
         from anthropic import BadRequestError
 
-        try:
-            ctx_manager = self._client.messages.stream(
+        def _call():
+            ctx = self._client.messages.stream(
                 model=model,
                 system=system,
                 messages=messages,
@@ -225,7 +271,11 @@ class AnthropicAdapter(LLMClient):
                 max_tokens=max_tokens,
             )
             # __enter__() triggers the actual API request, so errors are caught here
-            stream = ctx_manager.__enter__()
+            s = ctx.__enter__()
+            return ctx, s
+
+        try:
+            ctx_manager, stream = _retry_on_rate_limit(_call)
         except BadRequestError as exc:
             if _is_context_limit_error(exc):
                 raise ContextLimitError(
@@ -245,14 +295,17 @@ class AnthropicAdapter(LLMClient):
     ) -> LLMResponse:
         from anthropic import BadRequestError
 
-        try:
-            msg = self._client.messages.create(
+        def _call():
+            return self._client.messages.create(
                 model=model,
                 system=system,
                 messages=messages,
                 tools=tools if tools else None,
                 max_tokens=max_tokens,
             )
+
+        try:
+            msg = _retry_on_rate_limit(_call)
         except BadRequestError as exc:
             if _is_context_limit_error(exc):
                 raise ContextLimitError(
@@ -562,8 +615,8 @@ class OpenAIAdapter(LLMClient):
         oai_messages = _anthropic_to_openai_messages(system, messages)
         oai_tools = _tools_to_openai(tools)
 
-        try:
-            response = self._client.chat.completions.create(
+        def _call():
+            return self._client.chat.completions.create(
                 model=model,
                 messages=oai_messages,
                 tools=oai_tools if oai_tools else None,
@@ -571,6 +624,9 @@ class OpenAIAdapter(LLMClient):
                 stream=True,
                 stream_options={"include_usage": True},
             )
+
+        try:
+            response = _retry_on_rate_limit(_call)
         except BadRequestError as exc:
             if _is_openai_context_limit(exc):
                 raise ContextLimitError(
@@ -593,14 +649,17 @@ class OpenAIAdapter(LLMClient):
         oai_messages = _anthropic_to_openai_messages(system, messages)
         oai_tools = _tools_to_openai(tools)
 
-        try:
-            response = self._client.chat.completions.create(
+        def _call():
+            return self._client.chat.completions.create(
                 model=model,
                 messages=oai_messages,
                 tools=oai_tools if oai_tools else None,
                 max_tokens=max_tokens,
                 stream=False,
             )
+
+        try:
+            response = _retry_on_rate_limit(_call)
         except BadRequestError as exc:
             if _is_openai_context_limit(exc):
                 raise ContextLimitError(
