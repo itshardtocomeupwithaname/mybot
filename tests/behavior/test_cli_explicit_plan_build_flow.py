@@ -38,12 +38,18 @@ def test_explicit_plan_then_build_flow(monkeypatch, settings):
                     "description": "阅读规格",
                     "expected_outcome": "明确要求",
                     "suggested_tools": ["read_file"],
+                    "target_files": ["SPEC.md"],
+                    "done_when": "已理解验收要求",
+                    "verification_hint": "列出必需文件/接口",
                 },
                 {
                     "index": 2,
                     "description": "实现并验证",
                     "expected_outcome": "smoke test 通过",
                     "suggested_tools": ["apply_patch", "bash"],
+                    "target_files": ["app.py"],
+                    "done_when": "smoke test 通过",
+                    "verification_hint": "运行 smoke test",
                 },
             ],
             risk_notes=["不要修改 smoke_test.py"],
@@ -69,3 +75,5 @@ def test_explicit_plan_then_build_flow(monkeypatch, settings):
     assert "## Approved Plan" in prompt
     assert "帮我修复库存服务" in prompt
     assert "smoke test 通过" in prompt
+    assert "Done when: smoke test 通过" in prompt
+    assert "Verification hint: 运行 smoke test" in prompt

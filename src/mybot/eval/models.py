@@ -18,6 +18,23 @@ VALID_TASK_TYPES = {
     "single_file_fix_task",
 }
 
+VALID_EXECUTION_STRATEGIES = {
+    "direct_execute",
+    "inspect_only",
+    "plan_then_execute",
+    "plan_then_execute_fixup",
+}
+
+
+@dataclass(frozen=True)
+class ExecutionConfig:
+    strategy: str
+    max_requests: int
+    phase_limits: dict[str, int]
+    allow_replan: bool
+    replan_limit: int
+    guard_profile: str
+
 
 @dataclass(frozen=True)
 class CheckSpec:
@@ -35,6 +52,7 @@ class EvalTask:
     task_dir: Path
     workspace_target_dir: str
     seed_copy_from: str | None
+    execution: ExecutionConfig
     checks: list[CheckSpec]
 
 
@@ -64,6 +82,9 @@ class TaskExecutionResult:
     output_tokens: int
     duration_ms: int
     error: str | None
+    strategy: str = "direct_execute"
+    failure_category: str | None = None
+    phase_summary: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -99,6 +120,9 @@ class TaskResult:
     tool_calls: list[ToolCallRecord]
     checks: list[CheckResult]
     modified_files: list[str]
+    strategy: str = "direct_execute"
+    failure_category: str | None = None
+    phase_summary: list[str] | None = None
 
 
 @dataclass(frozen=True)

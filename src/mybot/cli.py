@@ -37,7 +37,10 @@ from mybot.llm.client import create_llm_client
 from mybot.logging_setup import setup_logging
 from mybot.mcp_manager import MCPManager
 from mybot.intent import classify_intent
-from mybot.planner import AgentPlan, create_plan_text, format_plan_for_system, parse_plan_text
+from mybot.planner import AgentPlan, create_plan_text, format_plan_for_system, parse_plan_text, replan
+from mybot.progress import classify_step_type
+
+
 from mybot.service import run_service
 from mybot.skills_loader import sync_bundled_into_workspace
 from mybot.slash_commands import format_slash_help, format_status
@@ -581,7 +584,175 @@ def _render_plan_for_user(plan: AgentPlan) -> Panel:
     return Panel(Text.from_markup("\n".join(lines)), title="[bold bright_cyan]Plan[/]", border_style="cyan", padding=(1, 2))
 
 
+def _current_plan_index(session: Session) -> int:
+    try:
+        raw = int(session.metadata.get("current_plan_step_index", 1))
+    except Exception:
+        return 1
+    return max(1, raw)
+
+
+def _active_step_prompt(session: Session) -> str:
+    raw = session.metadata.get(_PLAN_METADATA_KEY)
+    status = session.metadata.get(_PLAN_STATUS_METADATA_KEY)
+    if status not in {"approved", "consumed"} or not isinstance(raw, dict):
+        return ""
+    try:
+        plan = AgentPlan.model_validate(raw)
+    except Exception:
+        return ""
+    if not plan.steps:
+        return ""
+    current_index = _current_plan_index(session)
+    target = plan.steps[0]
+    for step in plan.steps:
+        if step.index >= current_index:
+            target = step
+            break
+    lines = [
+        "## Current active step",
+        "",
+        f"- Step {target.index}/{len(plan.steps)}: {target.description}",
+        f"- Step type: {classify_step_type(target)}",
+        f"- Expected outcome: {target.expected_outcome}",
+    ]
+    if target.target_files:
+        lines.append(f"- Target files: {', '.join(target.target_files)}")
+        lines.append("- Focus first on these files if they exist in the current workspace.")
+    if target.done_when:
+        lines.append(f"- Done when: {target.done_when}")
+    if target.verification_hint:
+        lines.append(f"- Verification hint: {target.verification_hint}")
+    lines.append("")
+    lines.append("Focus on this step next. Read the necessary related files once, then move into editing or verification. Do not keep re-reading the same context if you already have enough information to act.")
+    return "\n".join(lines)
+
+
+def _advance_plan_if_useful_progress(session: Session, history: list[dict], *, workspace: Path | None = None) -> None:
+    status = session.metadata.get(_PLAN_STATUS_METADATA_KEY)
+    if status not in {"approved", "consumed"}:
+        return
+    raw = session.metadata.get(_PLAN_METADATA_KEY)
+    if not isinstance(raw, dict):
+        return
+    try:
+        plan = AgentPlan.model_validate(raw)
+    except Exception:
+        return
+    if not plan.steps:
+        return
+    if len(history) < 2:
+        return
+    current = _current_plan_index(session)
+    active = next((step for step in plan.steps if step.index >= current), plan.steps[-1])
+    target_files = {str(path).lower() for path in active.target_files} if active.target_files else set()
+    tail = history[-3:]
+    seen_tools = set()
+    touched_files = set()
+    for message in tail:
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            block_type = block.get("type")
+            if block_type == "tool_use":
+                tool_name = block.get("name")
+                tool_input = block.get("input") or {}
+                seen_tools.add(tool_name)
+                if tool_name == "write_file":
+                    path = str(tool_input.get("path", "")).strip().lower()
+                    if path:
+                        touched_files.add(path)
+                elif tool_name == "replace_in_file":
+                    path = str(tool_input.get("path", "")).strip().lower()
+                    if path:
+                        touched_files.add(path)
+                elif tool_name == "apply_patch":
+                    touched_files.add("apply_patch")
+                elif tool_name == "bash":
+                    command = str(tool_input.get("command", "")).strip()
+                    if "smoke_test" in command or "pytest" in command or "test" in command:
+                        seen_tools.add("verification")
+            if block_type == "tool_result":
+                seen_tools.add("tool_result")
+    workspace_completion = False
+    if workspace is not None and target_files:
+        try:
+            workspace_completion = all((workspace / path).exists() for path in active.target_files)
+        except Exception:
+            workspace_completion = False
+    has_mutation = bool(seen_tools & {"write_file", "replace_in_file", "apply_patch", "tool_result"})
+    has_read = bool(seen_tools & {"read_file", "glob", "grep", "bash", "verification"})
+    should_advance = False
+    if workspace_completion:
+        should_advance = True
+    if has_mutation:
+        if not target_files or touched_files & target_files or "apply_patch" in touched_files:
+            should_advance = True
+    if has_read:
+        if not target_files or not has_mutation:
+            should_advance = True
+    if should_advance:
+        session.metadata["current_plan_step_index"] = current + 1
+
+
+def _recent_tool_names(history: list[dict], *, tail: int = 3) -> list[str]:
+    names: list[str] = []
+    for message in history[-tail:]:
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                name = block.get("name")
+                if isinstance(name, str):
+                    names.append(name)
+    return names
+
+
+def _replan_current_plan(*, session: Session, settings, client, history: list[dict]) -> None:
+    status = session.metadata.get(_PLAN_STATUS_METADATA_KEY)
+    if status not in {"approved", "consumed"}:
+        return
+    raw = session.metadata.get(_PLAN_METADATA_KEY)
+    if not isinstance(raw, dict):
+        return
+    try:
+        current_plan = AgentPlan.model_validate(raw)
+    except Exception:
+        return
+    if not current_plan.steps:
+        return
+    replan_count = int(session.metadata.get("current_plan_replan_count", 0))
+    if replan_count >= 1:
+        return
+    recent_tools = _recent_tool_names(history)
+    progress_summary = (
+        f"Recent tools: {', '.join(recent_tools) if recent_tools else 'none'}\n"
+        f"Current step index: {_current_plan_index(session)}\n"
+        "The agent has not advanced the current step enough. Prefer a tighter, step-focused revision."
+    )
+    try:
+        revised = replan(
+            client,
+            model_id=settings.model_id,
+            user_goal=current_plan.goal,
+            current_plan=current_plan,
+            progress_summary=progress_summary,
+        )
+    except Exception:
+        return
+    session.metadata[_PLAN_METADATA_KEY] = revised.model_dump(mode="json")
+    session.metadata[_PLAN_STATUS_METADATA_KEY] = "approved"
+    session.metadata["current_plan_step_index"] = 1
+    session.metadata["current_plan_replan_count"] = replan_count + 1
+    session.metadata["current_plan_same_step_count"] = 0
+
+
 def _last_real_user_message(session: Session) -> str | None:
+
     for msg in reversed(session.messages):
         if msg.get("role") != "user":
             continue
@@ -801,64 +972,37 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
     # MCP 工具列表（供 system_prompt 使用）
     mcp_tools = mcp_manager.get_tools() if mcp_manager else []
 
-    # 构造会话面板副标题
-    mcp_hint = ""
-    if mcp_manager:
-        mcp_hint = ("\n", ("MCP: ", "dim"), ("/mcp", "bold"), (" 查看服务器和工具 · ", "dim"))
-    subtitle = Text.assemble(
-        ("Workspace\n", "dim"),
-        (str(settings.workdir), "cyan"),
-        "\n",
-        ("stream_output: ", "dim"),
-        (str(settings.stream_output), "yellow"),
-        "\n",
-        ("mode: ", "dim"),
-        (_current_mode(session), "yellow"),
-        (" · plan: ", "dim"),
-        (_current_plan_status(session), "yellow"),
-        "\n\n",
-        ("Sessions: ", "dim"),
-        ("/session", "bold"),
-        (" 列出或切换 · ", "dim"),
-        ("Plan: ", "dim"),
-        ("/plan", "bold"),
-        (" · ", "dim"),
-        ("/build", "bold"),
-        (" · ", "dim"),
-        ("/clear-plan", "bold"),
-        ("\n", "dim"),
-        ("Compact: ", "dim"),
-        ("/compact", "bold"),
-        (" · ", "dim"),
-        *mcp_hint,
-        ("Exit: ", "dim"),
-        ("q", "bold"),
-        (" · ", "dim"),
-        ("exit", "bold"),
-        (" · ", "dim"),
-        ("bye", "bold"),
-        (" · ", "dim"),
-        ("Ctrl+C", "bold"),
-        (" 退出 · 生成中中断", "dim"),
-    )
+    status_lines = [
+        "[dim]Workspace[/]",
+        f"[cyan]{settings.workdir}[/]",
+    ]
+    command_lines = [
+        "[dim]Session[/]   [bold]/session[/]   [bold]/new[/]",
+        "[dim]Modes[/]     [bold]Tab[/]   [bold]/plan[/]   [bold]/build[/]   [bold]/clear-plan[/]",
+        "[dim]Tools[/]     [bold]/compact[/]   [bold]/mcp[/]",
+        "[dim]Exit[/]      [bold]q[/]   [bold]exit[/]   [bold]bye[/]   [bold]Ctrl+C[/]",
+    ]
     banner_text = Text(MYBOT_ASCII_BANNER, style="bold bright_cyan")
     welcome_body = Group(
         Align.center(banner_text),
         Text(""),
-        subtitle,
+        Text.from_markup("\n".join(status_lines)),
+        Text(""),
+        Text.from_markup("\n".join(command_lines)),
     )
     console.print()
     console.print(
-        Panel.fit(
+        Panel(
             welcome_body,
             subtitle="[dim]Interactive session · local coding agent[/]",
             border_style="cyan",
             padding=(1, 2),
+            width=min(92, console.width),
         )
     )
     console.print(Rule(style="dim"))  # 分隔线
     console.print(
-        f"[dim]当前[/] [bold]{session.title}[/] [dim]· chat_id[/] [cyan]{session.key}[/] [dim]· mode[/] [yellow]{_current_mode(session)}[/] [dim]· plan[/] [yellow]{_current_plan_status(session)}[/] [dim]·[/] [bold]/session[/] [dim]管理会话[/]\n"
+        f"[dim]当前[/] [bold]{session.title}[/] [dim]· chat_id[/] [cyan]{session.key}[/] [dim]·[/] [bold]/session[/] [dim]管理会话[/]\n"
     )
 
     tracker = TokenTracker(model_id=settings.model_id)
@@ -926,11 +1070,16 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
             approved_plan = _approved_plan_prompt(session)
             if approved_plan:
                 system = system + "\n\n" + approved_plan
+            active_step_block = _active_step_prompt(session)
+            if active_step_block:
+                system = system + "\n\n" + active_step_block
+
             history.append({"role": "user", "content": query})
             if len(history) == 1 and session.title == DEFAULT_SESSION_TITLE:
                 session.title = clip_session_title(query)
 
             try:
+                _before_step_index = _current_plan_index(session)
                 agent_loop(
                     session,
                     settings=settings,
@@ -943,8 +1092,17 @@ def _run_repl(cfg_path: Path) -> None:  # 运行 REPL
                 )
                 if tracker.request_count > 0:
                     console.print("\n" + tracker.format_line())
+                _advance_plan_if_useful_progress(session, history, workspace=settings.workdir)
+                _after_step_index = _current_plan_index(session)
+                session.metadata["current_plan_same_step_count"] = (
+                    1 if _before_step_index != _after_step_index
+                    else int(session.metadata.get("current_plan_same_step_count", 0)) + 1
+                )
+                if session.metadata.get("current_plan_same_step_count", 0) >= 3:
+                    _replan_current_plan(session=session, settings=settings, client=client, history=history)
                 if session.metadata.get(_PLAN_STATUS_METADATA_KEY) == "approved":
                     session.metadata[_PLAN_STATUS_METADATA_KEY] = "consumed"
+
             except KeyboardInterrupt:
                 console.print("[dim]⏹ Interrupted.[/]\n")
             except Exception as exc:

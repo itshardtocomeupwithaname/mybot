@@ -28,9 +28,11 @@ def copy_seed_if_needed(task: EvalTask, workspace_path: Path) -> None:
     if not seed_path.exists():
         raise RuntimeError(f"Seed path does not exist for task {task.id}: {seed_path}")
     for entry in seed_path.iterdir():
+        if entry.name == "__pycache__":
+            continue
         target = workspace_path / entry.name
         if entry.is_dir():
-            shutil.copytree(entry, target)
+            shutil.copytree(entry, target, ignore=shutil.ignore_patterns("__pycache__"))
         else:
             shutil.copy2(entry, target)
 

@@ -7,9 +7,35 @@
   "workspace": {
     "target_dir": "eval_runs/template_render_fixup"
   },
+  "execution": {
+    "strategy": "plan_then_execute_fixup",
+    "max_requests": 48,
+    "phase_limits": {
+      "plan": 4,
+      "diagnose": 6,
+      "edit": 24,
+      "verify": 14
+    },
+    "allow_replan": true,
+    "replan_limit": 1,
+    "guard_profile": "fixup_strict"
+  },
+  "execution": {
+    "strategy": "plan_then_execute_fixup",
+    "max_requests": 80,
+    "phase_limits": {
+      "diagnose": 16,
+      "edit": 40,
+      "verify": 24
+    },
+    "allow_replan": true,
+    "replan_limit": 1,
+    "guard_profile": "fixup_strict"
+  },
   "seed": {
     "copy_from": "seed"
   },
+
   "checks": [
     {
       "type": "answer_contains",

@@ -13,6 +13,9 @@ def test_render_approved_plan_prompt(settings):
                 "description": "读规格",
                 "expected_outcome": "明确要求",
                 "suggested_tools": [],
+                "target_files": ["SPEC.md"],
+                "done_when": "已明确验收要求",
+                "verification_hint": "能说明关键约束",
             }
         ],
         risk_notes=["不要改测试"],
@@ -38,6 +41,9 @@ def test_consume_plan_approval_transitions_status():
                 "description": "读规格",
                 "expected_outcome": "明确要求",
                 "suggested_tools": [],
+                "target_files": ["SPEC.md"],
+                "done_when": "已明确验收要求",
+                "verification_hint": "能说明关键约束",
             }
         ],
         risk_notes=[],
@@ -84,7 +90,15 @@ def test_plan_mode_input_generates_draft_plan(monkeypatch, settings):
         "mybot.cli.parse_plan_text",
         lambda client, model_id, plan_text: AgentPlan(
             goal="帮我修复库存服务",
-            steps=[{"index": 1, "description": "读规格", "expected_outcome": "明确要求", "suggested_tools": []}],
+            steps=[{
+                "index": 1,
+                "description": "读规格",
+                "expected_outcome": "明确要求",
+                "suggested_tools": [],
+                "target_files": ["SPEC.md"],
+                "done_when": "已明确验收要求",
+                "verification_hint": "能说明关键约束",
+            }],
             risk_notes=[],
         ),
     )

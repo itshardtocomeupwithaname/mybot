@@ -58,7 +58,17 @@ def test_format_plan_for_system_includes_steps_and_risks():
     plan = AgentPlan.model_validate(
         {
             "goal": "修复测试",
-            "steps": [{"index": 1, "description": "读规格", "expected_outcome": "明确要求", "suggested_tools": ["read_file"]}],
+            "steps": [
+                {
+                    "index": 1,
+                    "description": "读规格",
+                    "expected_outcome": "明确要求",
+                    "suggested_tools": ["read_file"],
+                    "target_files": ["SPEC.md", "smoke_test.py"],
+                    "done_when": "明确必需文件和验收要求",
+                    "verification_hint": "列出 required files 和关键断言",
+                }
+            ],
             "risk_notes": ["不要改测试"],
         }
     )
@@ -66,3 +76,6 @@ def test_format_plan_for_system_includes_steps_and_risks():
     assert "## Current Plan" in text
     assert "读规格" in text
     assert "不要改测试" in text
+    assert "Target files: SPEC.md, smoke_test.py" in text
+    assert "Done when: 明确必需文件和验收要求" in text
+    assert "Verification hint: 列出 required files 和关键断言" in text

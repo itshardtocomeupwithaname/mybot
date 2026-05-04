@@ -57,6 +57,12 @@ def write_markdown_report(run: EvalRunResult, output_dir: Path) -> Path:
             lines.append("")
             if result.error:
                 lines.append(f"- error: `{result.error}`")
+            if result.failure_category:
+                lines.append(f"- failure_category: `{result.failure_category}`")
+            if result.phase_summary:
+                lines.append("- phase_summary:")
+                for item in result.phase_summary:
+                    lines.append(f"  - {item}")
             for check in result.checks:
                 if not check.passed:
                     lines.append(f"- failed check `{check.type}`: {check.detail}")

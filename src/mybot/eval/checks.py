@@ -15,6 +15,7 @@ CheckHandler = Callable[[CheckSpec, EvalContext], CheckResult]
 def get_check_registry() -> dict[str, CheckHandler]:
     return {
         "answer_contains": _check_answer_contains,
+        "answer_contains_any": _check_answer_contains_any,
         "tool_any_of": _check_tool_any_of,
         "tool_none_of": _check_tool_none_of,
         "file_exists": _check_file_exists,
@@ -45,6 +46,23 @@ def _check_answer_contains(spec: CheckSpec, context: EvalContext) -> CheckResult
     normalized = context.final_answer.lower()
     missing = [value for value in values if value.lower() not in normalized]
     return CheckResult("answer_contains", spec.type, not missing, "ok" if not missing else f"missing: {', '.join(missing)}")
+
+
+def _check_answer_contains_any(spec: CheckSpec, context: EvalContext) -> CheckResult:
+    groups = spec.raw.get("groups", [])
+    normalized = context.final_answer.lower()
+    matched_group = None
+    for group in groups:
+        values = [str(item) for item in group]
+        if all(value.lower() in normalized for value in values):
+            matched_group = values
+            break
+    passed = matched_group is not None
+    if passed:
+        detail = "ok"
+    else:
+        detail = "no group fully matched: " + "; ".join(", ".join(str(item) for item in group) for group in groups)
+    return CheckResult("answer_contains_any", spec.type, passed, detail)
 
 
 def _check_tool_any_of(spec: CheckSpec, context: EvalContext) -> CheckResult:

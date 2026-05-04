@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from mybot.eval.checks import run_check
-from mybot.eval.models import CheckSpec, EvalContext, EvalTask, ToolCallRecord
+from mybot.eval.models import CheckSpec, EvalContext, EvalTask, ExecutionConfig, ToolCallRecord
 
 
 def _task(tmp_path: Path) -> EvalTask:
@@ -14,6 +14,14 @@ def _task(tmp_path: Path) -> EvalTask:
         task_dir=tmp_path,
         workspace_target_dir="eval_runs/demo",
         seed_copy_from=None,
+        execution=ExecutionConfig(
+            strategy="inspect_only",
+            max_requests=10,
+            phase_limits={},
+            allow_replan=False,
+            replan_limit=0,
+            guard_profile="inspect",
+        ),
         checks=[],
     )
 

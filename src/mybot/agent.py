@@ -327,11 +327,14 @@ def agent_loop(
     console: Console | None = None,
     tracker: TokenTracker | None = None,
     tool_event_callback: ToolEventCallback | None = None,
+    max_requests: int | None = None,
 ) -> None:
     messages = session.messages
     history_path = _history_path_for_session(settings, session)
 
     while True:
+        if tracker is not None and max_requests is not None and tracker.request_count >= max_requests:
+            raise RuntimeError(f"agent request limit reached ({max_requests})")
         thinking_holder: list = [None]
         interrupted = False
         if console is not None:

@@ -4,7 +4,58 @@ import json
 from pathlib import Path
 from typing import Any
 
-from mybot.eval.models import CheckSpec, EvalTask, VALID_SUITES, VALID_TASK_TYPES
+from mybot.eval.models import CheckSpec, EvalTask, ExecutionConfig, VALID_EXECUTION_STRATEGIES, VALID_SUITES, VALID_TASK_TYPES
+
+
+def _default_execution_config(data: dict[str, Any]) -> dict[str, Any]:
+    suite = str(data.get("suite") or "")
+    task_type = str(data.get("task_type") or "")
+    if suite == "workspace_fixup":
+        strategy = "plan_then_execute_fixup"
+        guard_profile = "fixup_strict"
+        max_requests = 64
+    elif task_type == "repo_inspect_task":
+        strategy = "inspect_only"
+        guard_profile = "inspect"
+        max_requests = 48
+    elif suite == "workspace_build":
+        strategy = "plan_then_execute"
+        guard_profile = "build"
+        max_requests = 80
+    else:
+        strategy = "direct_execute"
+        guard_profile = "default"
+        max_requests = 48
+    return {
+        "strategy": strategy,
+        "max_requests": max_requests,
+        "phase_limits": {},
+        "allow_replan": suite == "workspace_fixup",
+        "replan_limit": 1 if suite == "workspace_fixup" else 0,
+        "guard_profile": guard_profile,
+    }
+
+
+def _parse_execution_config(data: dict[str, Any], task_json_path: Path) -> ExecutionConfig:
+    raw = data.get("execution") or {}
+    if not isinstance(raw, dict):
+        raise RuntimeError(f"execution must be an object in {task_json_path}")
+    merged = {**_default_execution_config(data), **raw}
+    strategy = str(merged.get("strategy") or "").strip()
+    if strategy not in VALID_EXECUTION_STRATEGIES:
+        raise RuntimeError(f"invalid execution.strategy in {task_json_path}: {strategy}")
+    phase_limits_raw = merged.get("phase_limits") or {}
+    if not isinstance(phase_limits_raw, dict):
+        raise RuntimeError(f"execution.phase_limits must be an object in {task_json_path}")
+    phase_limits = {str(k): int(v) for k, v in phase_limits_raw.items()}
+    return ExecutionConfig(
+        strategy=strategy,
+        max_requests=max(1, int(merged.get("max_requests", 48))),
+        phase_limits=phase_limits,
+        allow_replan=bool(merged.get("allow_replan", False)),
+        replan_limit=max(0, int(merged.get("replan_limit", 0))),
+        guard_profile=str(merged.get("guard_profile") or "default"),
+    )
 
 
 def load_all_tasks(tasks_root: Path) -> list[EvalTask]:
@@ -17,6 +68,7 @@ def load_task(task_json_path: Path) -> EvalTask:
     validate_task_data(data, task_json_path)
     checks = [CheckSpec(type=str(item["type"]), raw=dict(item)) for item in data["checks"]]
     seed = data.get("seed") or {}
+    execution = _parse_execution_config(data, task_json_path)
     return EvalTask(
         id=str(data["id"]),
         title=str(data["title"]),
@@ -26,6 +78,7 @@ def load_task(task_json_path: Path) -> EvalTask:
         task_dir=task_json_path.parent.resolve(),
         workspace_target_dir=str(data["workspace"]["target_dir"]),
         seed_copy_from=str(seed["copy_from"]) if seed.get("copy_from") else None,
+        execution=execution,
         checks=checks,
     )
 

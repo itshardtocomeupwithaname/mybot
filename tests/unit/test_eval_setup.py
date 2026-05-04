@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from mybot.eval.models import CheckSpec, EvalTask
+from mybot.eval.models import CheckSpec, EvalTask, ExecutionConfig
 from mybot.eval.setup import detect_modified_files, prepare_task_workspace, snapshot_workspace_files
 
 
@@ -19,6 +19,14 @@ def _task(tmp_path: Path) -> EvalTask:
         task_dir=task_dir,
         workspace_target_dir="eval_runs/demo",
         seed_copy_from="seed",
+        execution=ExecutionConfig(
+            strategy="inspect_only",
+            max_requests=10,
+            phase_limits={},
+            allow_replan=False,
+            replan_limit=0,
+            guard_profile="inspect",
+        ),
         checks=[CheckSpec(type="answer_contains", raw={"type": "answer_contains", "values": ["done"]})],
     )
 

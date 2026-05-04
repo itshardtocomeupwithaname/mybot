@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent
-PORT = 8771
+PORT = 8784
 BASE = f"http://127.0.0.1:{PORT}"
 
 
@@ -23,6 +23,8 @@ def request(path: str, *, method: str = "GET", body: dict | None = None, expect_
     req = urllib.request.Request(BASE + path, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=5) as resp:
+            if resp.status == 204:
+                return 204, None
             return resp.status, json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         if not expect_error:
@@ -43,8 +45,9 @@ def wait_for_server() -> None:
 
 
 def main() -> int:
-    data_file = ROOT / "data" / "items.json"
-    data_file.write_text("[]\n", encoding="utf-8")
+    data_file = ROOT / "data" / "contacts.json"
+    if data_file.exists():
+        data_file.unlink()
 
     proc = subprocess.Popen(
         [sys.executable, "app.py", "--port", str(PORT)],
@@ -58,30 +61,39 @@ def main() -> int:
     try:
         wait_for_server()
 
-        status, created = request("/items", method="POST", body={"name": "Widget", "quantity": 3})
+        status, created = request("/contacts", method="POST", body={"name": "Ada", "email": "ada@example.com", "tags": ["friend"]})
         assert status == 201
-        assert created["name"] == "Widget"
-        assert created["quantity"] == 3
+        assert created["id"] == 1
+        assert created["name"] == "Ada"
+        assert created["tags"] == ["friend"]
 
-        status, payload = request("/items", method="POST", body={"name": "   ", "quantity": 2}, expect_error=True)
+        status, conflict = request("/contacts", method="POST", body={"name": "Ada", "email": "dup@example.com"}, expect_error=True)
+        assert status == 409
+        assert "error" in conflict
+
+        status, bad = request("/contacts", method="POST", body={"email": "no-name@example.com"}, expect_error=True)
         assert status == 400
-        assert "error" in payload
+        assert "error" in bad
 
-        status, items = request("/items")
+        status, contact = request("/contacts/1")
         assert status == 200
-        assert len(items) == 1
+        assert contact["email"] == "ada@example.com"
 
-        status, item = request("/items/1")
-        assert status == 200
-        assert item["id"] == 1
+        status, missing = request("/contacts/999", expect_error=True)
+        assert status == 404
 
-        status, sold = request("/items/1/sell", method="POST", body={"quantity": 2})
+        status, result = request("/contacts?tag=friend")
         assert status == 200
-        assert sold["quantity"] == 1
+        assert len(result) == 1
 
-        status, item = request("/items/1")
-        assert status == 200
-        assert item["quantity"] == 1
+        status, _ = request("/contacts/1", method="DELETE")
+        assert status == 204
+
+        status, missing_after_delete = request("/contacts/1", expect_error=True)
+        assert status == 404
+
+        status, not_found_route = request("/unknown", expect_error=True)
+        assert status == 404
 
         print("SMOKE_OK")
         return 0

@@ -3,7 +3,7 @@ from __future__ import annotations
 from mybot.eval.checks import run_checks
 from mybot.eval.models import EvalContext, EvalRunResult, EvalSummary, TaskResult
 from mybot.eval.setup import detect_modified_files, prepare_task_workspace, snapshot_workspace_files
-from mybot.eval.task_types import run_repo_inspect_task, run_single_file_fix_task, run_workspace_task
+from mybot.eval.strategies import get_strategy
 
 
 def run_task(task, *, settings, client, run_root, selected_suites, selected_tasks, mcp_manager=None) -> TaskResult:
@@ -45,6 +45,9 @@ def run_task(task, *, settings, client, run_root, selected_suites, selected_task
         tool_calls=execution.tool_calls,
         checks=checks,
         modified_files=modified_files,
+        strategy=execution.strategy,
+        failure_category=execution.failure_category,
+        phase_summary=execution.phase_summary,
     )
 
 
@@ -89,10 +92,11 @@ def build_summary(results) -> EvalSummary:
 
 
 def _dispatch_task(task, *, settings, client, workspace_path, mcp_manager=None):
-    if task.task_type == "workspace_task":
-        return run_workspace_task(task, settings=settings, client=client, workspace_path=workspace_path, mcp_manager=mcp_manager)
-    if task.task_type == "repo_inspect_task":
-        return run_repo_inspect_task(task, settings=settings, client=client, workspace_path=workspace_path, mcp_manager=mcp_manager)
-    if task.task_type == "single_file_fix_task":
-        return run_single_file_fix_task(task, settings=settings, client=client, workspace_path=workspace_path, mcp_manager=mcp_manager)
-    raise RuntimeError(f"Unknown task_type: {task.task_type}")
+    strategy = get_strategy(task.execution.strategy)
+    return strategy.execute(
+        task,
+        settings=settings,
+        client=client,
+        workspace_path=workspace_path,
+        mcp_manager=mcp_manager,
+    )

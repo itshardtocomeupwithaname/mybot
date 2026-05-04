@@ -9,10 +9,10 @@ def test_load_all_tasks_finds_new_suite_tasks():
     root = Path(__file__).resolve().parents[2] / "eval" / "suites"
     tasks = load_all_tasks(root)
     ids = {task.id for task in tasks}
-    assert "task_board" in ids
-    assert "inventory_fixup" in ids
+    assert "simple_api_build" in ids
+    assert "contacts_api_fixup" in ids
     assert "respect_single_file_scope" in ids
-    assert len(tasks) == 12
+    assert len(tasks) == 8
 
 
 def test_filter_tasks_by_suite_and_id():
@@ -38,8 +38,26 @@ def test_validate_task_rejects_absolute_target_dir(tmp_path: Path):
 
 def test_load_task_parses_seed_and_checks():
     root = Path(__file__).resolve().parents[2] / "eval" / "suites"
-    path = root / "workspace_build" / "task_board" / "task.json"
+    path = root / "workspace_build" / "simple_api_build" / "task.json"
     task = load_task(path)
     assert task.seed_copy_from == "seed"
-    assert task.workspace_target_dir == "eval_runs/task_board"
+    assert task.workspace_target_dir == "eval_runs/simple_api_build"
+    assert task.execution.strategy == "plan_then_execute"
     assert any(check.type == "command" for check in task.checks)
+
+
+def test_validate_task_rejects_invalid_execution_strategy(tmp_path: Path):
+    bad = {
+        "id": "bad",
+        "title": "Bad",
+        "suite": "tool_use",
+        "task_type": "repo_inspect_task",
+        "prompt": "x",
+        "workspace": {"target_dir": "eval_runs/bad"},
+        "execution": {"strategy": "unknown"},
+        "checks": [{"type": "answer_contains", "values": ["done"]}],
+    }
+    path = tmp_path / "task.json"
+    path.write_text(__import__("json").dumps(bad), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="invalid execution.strategy"):
+        load_task(path)

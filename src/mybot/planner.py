@@ -14,6 +14,9 @@ class PlanStep(BaseModel):
     description: str
     expected_outcome: str
     suggested_tools: list[str] = Field(default_factory=list)
+    target_files: list[str] = Field(default_factory=list)
+    verification_hint: str = ""
+    done_when: str = ""
 
 
 class AgentPlan(BaseModel):
@@ -100,6 +103,7 @@ def create_plan(
     system = """You are a planning agent for a local coding assistant.
 Break the user's goal into 3-6 concrete, ordered steps. Use natural phases, not tiny file-by-file steps.
 Code tasks should include verification. If there are constraints such as not modifying tests, put them in risk_notes.
+For each step, include likely target_files, a short verification_hint, and a concise done_when condition when possible.
 Return only JSON matching the schema."""
     content = (
         f"Goal:\n{user_goal}\n\n"
@@ -123,6 +127,12 @@ def format_plan_for_system(plan: AgentPlan) -> str:
     for step in plan.steps:
         tools = f" Suggested tools: {', '.join(step.suggested_tools)}." if step.suggested_tools else ""
         lines.append(f"{step.index}. {step.description} Expected outcome: {step.expected_outcome}.{tools}")
+        if step.target_files:
+            lines.append(f"   Target files: {', '.join(step.target_files)}")
+        if step.done_when:
+            lines.append(f"   Done when: {step.done_when}")
+        if step.verification_hint:
+            lines.append(f"   Verification hint: {step.verification_hint}")
     if plan.risk_notes:
         lines.extend(["", "Risk notes:"])
         for note in plan.risk_notes:
