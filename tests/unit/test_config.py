@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from mybot import config
+from mybot import prompt
 
 
 def test_ensure_config_file_creates_defaults(tmp_path: Path):
@@ -177,18 +178,18 @@ def test_system_prompt_includes_steering_user_profile_and_mcp(monkeypatch, tmp_p
             "USER.md": "user prefers concise answers",
         }[name]
 
-    monkeypatch.setattr(config, "read_steering_file", fake_read)
-    monkeypatch.setattr(config, "build_skills_summary", lambda workdir: "<skills></skills>")
+    monkeypatch.setattr(prompt, "read_steering_file", fake_read)
+    monkeypatch.setattr(prompt, "build_skills_summary", lambda workdir: "<skills></skills>")
 
-    prompt = config.system_prompt(settings, mcp_tools=[{"name": "mcp__demo", "description": "demo tool"}])
+    system_prompt_text = config.system_prompt(settings, mcp_tools=[{"name": "mcp__demo", "description": "demo tool"}])
 
-    assert "# Steering" in prompt
-    assert "# User profile" in prompt
-    assert "user prefers concise answers" in prompt
-    assert "mcp__demo" in prompt
-    assert str(tmp_path.resolve()) in prompt
-    assert "replace_in_file" in prompt
-    assert "local personal automation and coding assistant" in prompt
-    assert "everyday questions, computer control, web lookup, and software engineering tasks" in prompt
-    assert "without forcing a code/project workflow" in prompt
-    assert "edit_file" not in prompt
+    assert "# Steering" in system_prompt_text
+    assert "# User profile" in system_prompt_text
+    assert "user prefers concise answers" in system_prompt_text
+    assert "mcp__demo" in system_prompt_text
+    assert str(tmp_path.resolve()) in system_prompt_text
+    assert "replace_in_file" in system_prompt_text
+    assert "local personal automation and coding assistant" in system_prompt_text
+    assert "everyday questions, computer control, web lookup, and software engineering tasks" in system_prompt_text
+    assert "without forcing a code/project workflow" in system_prompt_text
+    assert "edit_file" not in system_prompt_text

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from mybot.llm.adapter import TokenUsage
 
 # Pricing table: (input $/1M, output $/1M)
 # Keys are prefixes matched against model_id.
@@ -15,12 +15,6 @@ PRICING_TABLE: list[tuple[str, float, float]] = [
     ("gpt-4o-realtime", 5.0, 20.0),
 ]
 _DEFAULT_PRICING = (3.0, 15.0)
-
-
-@dataclass
-class TokenUsage:
-    input_tokens: int | None = None
-    output_tokens: int | None = None
 
 
 def _format_count(n: int) -> str:

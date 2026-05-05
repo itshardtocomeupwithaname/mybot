@@ -79,15 +79,15 @@ def test_plan_mode_input_generates_draft_plan(monkeypatch, settings):
         pass
 
     monkeypatch.setattr(
-        "mybot.cli.classify_intent",
+        "mybot.cli.plan_handlers.classify_intent",
         lambda query, client, model_id: None,
     )
     monkeypatch.setattr(
-        "mybot.cli.create_plan_text",
+        "mybot.cli.plan_handlers.create_plan_text",
         lambda client, model_id, user_goal, policy, workspace_hint, on_text=None: "目标：帮我修复库存服务\n\n步骤：\n1. 读规格",
     )
     monkeypatch.setattr(
-        "mybot.cli.parse_plan_text",
+        "mybot.cli.plan_handlers.parse_plan_text",
         lambda client, model_id, plan_text: AgentPlan(
             goal="帮我修复库存服务",
             steps=[{

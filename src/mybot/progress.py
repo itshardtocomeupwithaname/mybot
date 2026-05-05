@@ -93,7 +93,7 @@ def judge_step_completion(
             return "completed"
         return "pending"
     if step_type == "scaffold":
-        if files_exist:
+        if files_exist or touched_targets:
             return "completed"
         return "pending"
     if step_type == "read":

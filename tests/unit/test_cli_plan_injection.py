@@ -137,15 +137,15 @@ def test_build_execution_injects_active_step_into_system(monkeypatch, settings):
     session.metadata[_MODE_METADATA_KEY] = "plan"
 
     monkeypatch.setattr(
-        "mybot.cli.classify_intent",
+        "mybot.cli.plan_handlers.classify_intent",
         lambda query, client, model_id: None,
     )
     monkeypatch.setattr(
-        "mybot.cli.create_plan_text",
+        "mybot.cli.plan_handlers.create_plan_text",
         lambda client, model_id, user_goal, policy, workspace_hint, on_text=None: "计划",
     )
     monkeypatch.setattr(
-        "mybot.cli.parse_plan_text",
+        "mybot.cli.plan_handlers.parse_plan_text",
         lambda client, model_id, plan_text: AgentPlan(
             goal="实现任务看板",
             steps=[
@@ -171,8 +171,8 @@ def test_build_execution_injects_active_step_into_system(monkeypatch, settings):
     def fake_agent_loop(*, session, settings, client, system, tool_handlers, tools, console=None, tracker=None, tool_event_callback=None, max_requests=None):
         captured["system"] = system
 
-    monkeypatch.setattr("mybot.cli.agent_loop", fake_agent_loop)
-    monkeypatch.setattr("mybot.cli.TokenTracker", type("FakeTracker", (), {"__init__": lambda self, model_id: None, "format_line": lambda self: "", "request_count": 0}))
+    monkeypatch.setattr("mybot.cli.commands.agent_loop", fake_agent_loop)
+    monkeypatch.setattr("mybot.cli.commands.TokenTracker", type("FakeTracker", (), {"__init__": lambda self, model_id: None, "format_line": lambda self: "", "request_count": 0}))
 
     system = settings.model_id
     class FakeClient:
@@ -188,7 +188,8 @@ def test_build_execution_injects_active_step_into_system(monkeypatch, settings):
     build_prompt_session = prompt_session
 
     import mybot.cli as cli_module
-    cli_module.console = cli_module.Console(record=True, force_terminal=False)
+    from rich.console import Console
+    cli_module.console = Console(record=True, force_terminal=False)
     tracker = __import__("mybot.token_tracker", fromlist=["TokenTracker"]).TokenTracker(model_id="fake-model")
     session.metadata.setdefault("mode", "build")
     query = "请帮我实现任务看板"

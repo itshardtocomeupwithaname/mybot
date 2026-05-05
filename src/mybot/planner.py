@@ -68,7 +68,7 @@ If there are no special risks, omit the risk section."""
                 on_text(chunk)
         response = stream.get_final_response()
         text = "".join(parts).strip()
-        return text or _response_text(response)
+        return text or response.text()
     finally:
         stream.cleanup()
 
@@ -169,11 +169,3 @@ Keep the original goal, incorporate new evidence, avoid repeating completed work
         max_tokens=1024,
         retries=1,
     )
-
-
-def _response_text(response) -> str:
-    parts: list[str] = []
-    for block in response.content:
-        if getattr(block, "type", None) == "text":
-            parts.append(getattr(block, "text", ""))
-    return "".join(parts).strip()

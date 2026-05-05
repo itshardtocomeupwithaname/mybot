@@ -1,5 +1,5 @@
 from mybot.agent import build_api_messages
-from mybot.llm.adapter import _anthropic_to_openai_messages
+from mybot.llm.openai_adapter import _anthropic_to_openai_messages
 from mybot.session import METADATA_CONSOLIDATED_PREFIX, Session
 
 

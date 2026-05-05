@@ -308,12 +308,176 @@ def _consume_assistant_stream(
             thinking_holder[0] = None
 
 
-def _response_text(response: LLMResponse) -> str:
-    parts: list[str] = []
+def _handle_stream_request(
+    *,
+    session: Session,
+    settings: Settings,
+    client: LLMClient,
+    system: str,
+    tools: list,
+    history_path: Path,
+    console: Console | None,
+    thinking_holder: list,
+) -> tuple[LLMResponse, bool]:
+    """Create a streaming LLM request with ContextLimitError recovery.
+
+    Returns (response, interrupted).
+    """
+    _prepare_request_context(
+        session, settings=settings, client=client, system=system,
+        tools=tools, history_path=history_path,
+    )
+    api_messages = build_api_messages(session)
+
+    try:
+        stream = client.stream_create(
+            model=settings.model_id, system=system,
+            messages=api_messages, tools=tools, max_tokens=65536,
+        )
+        return _consume_assistant_stream(
+            stream, stream_output=settings.stream_output,
+            console=console, thinking_holder=thinking_holder,
+        ), False
+    except KeyboardInterrupt:
+        if console is not None:
+            console.print("[dim]⏹ Interrupted before streaming started.[/]\n")
+        return LLMResponse(content=[], stop_reason="end_turn"), True
+    except ContextLimitError as e:
+        cap = e.reported_cap
+        base = cap if cap is not None else 2000
+        emergency = max(256, base - 200)
+        log.warning(
+            "API context window exceeded (reported cap=%s); "
+            "retrying after compact with effective threshold=%s", cap, emergency,
+        )
+        _prepare_request_context(
+            session, settings=settings, client=client, system=system,
+            tools=tools, history_path=history_path,
+            override_token_threshold=emergency,
+        )
+        api_messages = build_api_messages(session)
+        try:
+            stream = client.stream_create(
+                model=settings.model_id, system=system,
+                messages=api_messages, tools=tools, max_tokens=65536,
+            )
+            return _consume_assistant_stream(
+                stream, stream_output=settings.stream_output,
+                console=console, thinking_holder=thinking_holder,
+            ), False
+        except ContextLimitError:
+            log.warning(
+                "API context still exceeded after emergency compact; "
+                "aggressively truncating large tool_results"
+            )
+            _truncate_all_tool_results(session.messages, max_chars=2000)
+            _prepare_request_context(
+                session, settings=settings, client=client, system=system,
+                tools=tools, history_path=history_path,
+                override_token_threshold=emergency,
+            )
+            api_messages = build_api_messages(session)
+            stream = client.stream_create(
+                model=settings.model_id, system=system,
+                messages=api_messages, tools=tools, max_tokens=65536,
+            )
+            return _consume_assistant_stream(
+                stream, stream_output=settings.stream_output,
+                console=console, thinking_holder=thinking_holder,
+            ), False
+
+
+def _execute_tool_blocks(
+    *,
+    response: LLMResponse,
+    session: Session,
+    settings: Settings,
+    client: LLMClient,
+    system: str,
+    tools: list,
+    tool_handlers: ToolHandlers,
+    history_path: Path,
+    console: Console | None,
+    tool_event_callback: ToolEventCallback | None,
+) -> bool:
+    """Execute all tool_use blocks in a response. Returns True if manual compact requested."""
+    results: list = []
+    manual_compact = False
     for block in response.content:
-        if getattr(block, "type", None) == "text":
-            parts.append(getattr(block, "text", ""))
-    return "".join(parts)
+        if block.type != "tool_use":
+            continue
+        tool_input = dict(block.input)
+        try:
+            render_tool_start(console, block.name, tool_input)
+        except Exception as e:
+            log.warning("tool start render failed: %s", e)
+        _emit_tool_event(
+            tool_event_callback,
+            ToolEvent(phase="start", tool_name=block.name, tool_input=tool_input),
+        )
+        if block.name == "compact":
+            manual_compact = True
+            output = "Compressing..."
+            status = "success"
+            error_message = None
+            duration_ms = 0
+        else:
+            handler = tool_handlers.get(block.name)
+            started_at = time.perf_counter()
+            try:
+                if handler:
+                    output = handler(**block.input)
+                    if str(output).startswith("Error:"):
+                        status = "error"
+                        error_message = str(output)
+                    else:
+                        status = "success"
+                        error_message = None
+                else:
+                    output = f"Unknown tool: {block.name}"
+                    status = "error"
+                    error_message = output
+            except Exception as e:
+                output = f"Error: {e}"
+                status = "error"
+                error_message = str(e)
+            duration_ms = int((time.perf_counter() - started_at) * 1000)
+        try:
+            render_tool_finish(
+                console, block.name, tool_input, status, duration_ms,
+                str(output), error_message,
+            )
+        except Exception as e:
+            log.warning("tool finish render failed: %s", e)
+        _emit_tool_event(
+            tool_event_callback,
+            ToolEvent(
+                phase="finish", tool_name=block.name, tool_input=tool_input,
+                status=status, duration_ms=duration_ms,
+                output=str(output), error_message=error_message,
+            ),
+        )
+        log_tool_event(
+            logger=log, session_key=session.key, agent_scope="main",
+            tool_name=block.name, tool_use_id=block.id, tool_input=block.input,
+            status=status, duration_ms=duration_ms, result=output,
+            error_message=error_message,
+        )
+        results.append({
+            "type": "tool_result",
+            "tool_use_id": block.id,
+            "content": _truncate_tool_result(str(output), settings.tool_result_max_chars),
+        })
+
+    session.messages.append({"role": "user", "content": results})
+
+    if manual_compact:
+        log.info("manual compact → adaptive consolidate")
+        _ensure_context_under_threshold(
+            session, settings=settings, client=client, system=system,
+            tools=tools, history_path=history_path,
+        )
+    return manual_compact
 
 
 def agent_loop(
@@ -345,99 +509,12 @@ def agent_loop(
             thinking_holder[0].start()
 
 
-        _prepare_request_context(
-            session,
-            settings=settings,
-            client=client,
-            system=system,
-            tools=tools,
-            history_path=history_path,
-        )
-        api_messages = build_api_messages(session)
-
         try:
-            try:
-                stream = client.stream_create(
-                    model=settings.model_id,
-                    system=system,
-                    messages=api_messages,
-                    tools=tools,
-                    max_tokens=65536,
-                )
-                response = _consume_assistant_stream(
-                    stream,
-                    stream_output=settings.stream_output,
-                    console=console,
-                    thinking_holder=thinking_holder,
-                )
-            except KeyboardInterrupt:
-                interrupted = True
-                if console is not None:
-                    console.print("[dim]⏹ Interrupted before streaming started.[/]\n")
-                response = LLMResponse(content=[], stop_reason="end_turn")
-            except ContextLimitError as e:
-                cap = e.reported_cap
-                base = cap if cap is not None else 2000
-                emergency = max(256, base - 200)
-                log.warning(
-                    "API context window exceeded (reported cap=%s); "
-                    "retrying after compact with effective threshold=%s",
-                    cap,
-                    emergency,
-                )
-                _prepare_request_context(
-                    session,
-                    settings=settings,
-                    client=client,
-                    system=system,
-                    tools=tools,
-                    history_path=history_path,
-                    override_token_threshold=emergency,
-                )
-                api_messages = build_api_messages(session)
-                try:
-                    stream = client.stream_create(
-                        model=settings.model_id,
-                        system=system,
-                        messages=api_messages,
-                        tools=tools,
-                        max_tokens=65536,
-                    )
-                    response = _consume_assistant_stream(
-                        stream,
-                        stream_output=settings.stream_output,
-                        console=console,
-                        thinking_holder=thinking_holder,
-                    )
-                except ContextLimitError:
-                    log.warning(
-                        "API context still exceeded after emergency compact; "
-                        "aggressively truncating large tool_results"
-                    )
-                    _truncate_all_tool_results(session.messages, max_chars=2000)
-                    _prepare_request_context(
-                        session,
-                        settings=settings,
-                        client=client,
-                        system=system,
-                        tools=tools,
-                        history_path=history_path,
-                        override_token_threshold=emergency,
-                    )
-                    api_messages = build_api_messages(session)
-                    stream = client.stream_create(
-                        model=settings.model_id,
-                        system=system,
-                        messages=api_messages,
-                        tools=tools,
-                        max_tokens=65536,
-                    )
-                    response = _consume_assistant_stream(
-                        stream,
-                        stream_output=settings.stream_output,
-                        console=console,
-                        thinking_holder=thinking_holder,
-                    )
+            response, interrupted = _handle_stream_request(
+                session=session, settings=settings, client=client,
+                system=system, tools=tools, history_path=history_path,
+                console=console, thinking_holder=thinking_holder,
+            )
         finally:
             t = thinking_holder[0]
             if t is not None:
@@ -453,112 +530,16 @@ def agent_loop(
         if response.stop_reason != "tool_use":
             return
 
-        streamed_text = _response_text(response)
+        streamed_text = response.text()
         if settings.stream_output and streamed_text and not streamed_text.endswith(("\n", "\r")):
             if console is not None:
                 console.print()
             else:
                 print()
 
-        results: list = []
-        manual_compact = False
-        for block in response.content:
-            if block.type == "tool_use":
-                tool_input = dict(block.input)
-                try:
-                    render_tool_start(console, block.name, tool_input)
-                except Exception as e:
-                    log.warning("tool start render failed: %s", e)
-                _emit_tool_event(
-                    tool_event_callback,
-                    ToolEvent(
-                        phase="start",
-                        tool_name=block.name,
-                        tool_input=tool_input,
-                    ),
-                )
-                if block.name == "compact":
-                    manual_compact = True
-                    output = "Compressing..."
-                    status = "success"
-                    error_message = None
-                    duration_ms = 0
-                else:
-                    handler = tool_handlers.get(block.name)
-                    started_at = time.perf_counter()
-                    try:
-                        if handler:
-                            output = handler(**block.input)
-                            if str(output).startswith("Error:"):
-                                status = "error"
-                                error_message = str(output)
-                            else:
-                                status = "success"
-                                error_message = None
-                        else:
-                            output = f"Unknown tool: {block.name}"
-                            status = "error"
-                            error_message = output
-                    except Exception as e:
-                        output = f"Error: {e}"
-                        status = "error"
-                        error_message = str(e)
-                    duration_ms = int((time.perf_counter() - started_at) * 1000)
-                try:
-                    render_tool_finish(
-                        console,
-                        block.name,
-                        tool_input,
-                        status,
-                        duration_ms,
-                        str(output),
-                        error_message,
-                    )
-                except Exception as e:
-                    log.warning("tool finish render failed: %s", e)
-                _emit_tool_event(
-                    tool_event_callback,
-                    ToolEvent(
-                        phase="finish",
-                        tool_name=block.name,
-                        tool_input=tool_input,
-                        status=status,
-                        duration_ms=duration_ms,
-                        output=str(output),
-                        error_message=error_message,
-                    ),
-                )
-                log_tool_event(
-                    logger=log,
-                    session_key=session.key,
-                    agent_scope="main",
-                    tool_name=block.name,
-                    tool_use_id=block.id,
-                    tool_input=block.input,
-                    status=status,
-                    duration_ms=duration_ms,
-                    result=output,
-                    error_message=error_message,
-                )
-                results.append(
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": block.id,
-                        "content": _truncate_tool_result(
-                            str(output), settings.tool_result_max_chars
-                        ),
-                    }
-                )
-
-        messages.append({"role": "user", "content": results})
-
-        if manual_compact:
-            log.info("manual compact → adaptive consolidate")
-            _ensure_context_under_threshold(
-                session,
-                settings=settings,
-                client=client,
-                system=system,
-                tools=tools,
-                history_path=history_path,
-            )
+        _execute_tool_blocks(
+            response=response, session=session, settings=settings,
+            client=client, system=system, tools=tools,
+            tool_handlers=tool_handlers, history_path=history_path,
+            console=console, tool_event_callback=tool_event_callback,
+        )

@@ -42,7 +42,7 @@ def create_structured(
             tools=[],
             max_tokens=max_tokens,
         )
-        text = _response_text(response)
+        text = response.text()
         try:
             payload = extract_json_object(text)
             return schema.model_validate(payload)
@@ -80,11 +80,3 @@ def extract_json_object(text: str) -> dict:
     if not isinstance(value, dict):
         raise StructuredOutputError("extracted JSON is not an object")
     return value
-
-
-def _response_text(response) -> str:
-    parts: list[str] = []
-    for block in response.content:
-        if getattr(block, "type", None) == "text":
-            parts.append(getattr(block, "text", ""))
-    return "".join(parts)

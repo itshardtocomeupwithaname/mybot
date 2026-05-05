@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from mybot.llm.adapter import _OpenAIStream, _extract_openai_usage_fallback, _openai_response_to_llm
+from mybot.llm.openai_adapter import _OpenAIStream, _extract_openai_usage_fallback, _openai_response_to_llm
 
 
 def test_openai_response_to_llm_reads_usage_when_present():
