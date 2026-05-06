@@ -159,6 +159,61 @@ class SessionInfo:
     title: str = DEFAULT_SESSION_TITLE
 
 
+def _read_session_meta(path: Path) -> dict | None:
+    """Read and parse the metadata (first line) from a .jsonl session file."""
+    try:
+        first = path.read_text(encoding="utf-8").splitlines()[:1]
+    except OSError as e:
+        log.debug("Skip session list %s: %s", path, e)
+        return None
+    if not first:
+        return None
+    try:
+        meta = json.loads(first[0])
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(meta, dict) or meta.get("_type") != "metadata":
+        return None
+    return meta
+
+
+def _count_messages(path: Path) -> int:
+    """Count message lines in a .jsonl session file (total lines minus metadata)."""
+    try:
+        with path.open(encoding="utf-8") as f:
+            return max(0, sum(1 for _ in f) - 1)
+    except OSError:
+        return 0
+
+
+def _derive_title(path: Path, meta: dict, msg_count: int) -> str:
+    """Derive the display title for a session from its metadata and content."""
+    raw_t = meta.get("title")
+    if isinstance(raw_t, str) and raw_t.strip():
+        return raw_t.strip()
+    if msg_count == 0:
+        return DEFAULT_SESSION_TITLE
+    # Try to find the first user message for a better title
+    try:
+        tail_lines = path.read_text(encoding="utf-8").splitlines()[1:81]
+    except OSError:
+        return DEFAULT_SESSION_TITLE
+    for line in tail_lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(msg, dict) or msg.get("role") != "user":
+            continue
+        content = msg.get("content")
+        if isinstance(content, str) and content.strip():
+            return clip_session_title(content.strip())
+    return DEFAULT_SESSION_TITLE
+
+
 class SessionManager:
     def __init__(self, workdir: Path) -> None:
         self._workdir = Path(workdir).resolve()
@@ -365,70 +420,19 @@ class SessionManager:
         tmp.replace(path)
 
     def list_sessions_on_disk(self) -> list[SessionInfo]:
-        """
-        列出磁盘上所有已保存的会话（Session），返回 SessionInfo 列表。
-        优先展示最近更新的会话。
-        """
+        """List saved sessions on disk, most recently updated first."""
         out: list[SessionInfo] = []
-        # 遍历 sessions 目录下所有 .jsonl 文件
-        # glob 是用于根据匹配模式（如通配符 *.jsonl）查找符合条件的文件路径的方法。
-        # 例如 "*.jsonl" 匹配所有以 .jsonl 结尾的文件。
         for path in sorted(self._sessions_dir.glob("*.jsonl")):
-            try:
-                # 只读取文件的第一行，作为元数据
-                first = path.read_text(encoding="utf-8").splitlines()[:1]
-            except OSError as e:
-                log.debug("Skip session list %s: %s", path, e)  # 读取异常则跳过
+            meta = _read_session_meta(path)
+            if meta is None:
                 continue
-            if not first:
-                continue  # 如果文件为空，跳过
+            key = str(meta.get("key") or path.stem)
             try:
-                meta = json.loads(first[0])  # 第一行 json 解析
-            except json.JSONDecodeError:
-                continue  # 元数据非 json 格式则跳过
-            if not isinstance(meta, dict) or meta.get("_type") != "metadata":
-                continue  # 检查元数据类型
-            key = str(meta.get("key") or path.stem)  # 优先用 meta 内的 key，否则用文件名
-            try:
-                # 会话更新时间，meta 有则优先用 meta，否则用文件的修改时间
                 updated_at = float(meta.get("updated_at") or path.stat().st_mtime)
             except OSError:
-                updated_at = time.time()  # 获取 stat 失败，取当前时间
-            try:
-                # 统计消息条数：文件总行数减一（第一行为元数据，不计入消息）
-                with path.open(encoding="utf-8") as f:
-                    n_lines = max(0, sum(1 for _ in f) - 1)
-            except OSError:
-                n_lines = 0
-            msg_count = max(0, n_lines)
-            # 会话标题，优先用 meta["title"]，否则用默认标题
-            raw_t = meta.get("title")
-            if isinstance(raw_t, str) and raw_t.strip():
-                list_title = raw_t.strip()
-            else:
-                list_title = DEFAULT_SESSION_TITLE
-            # 如果标题还是默认且有消息，则试图用首条 user 消息文本截取为标题
-            if list_title == DEFAULT_SESSION_TITLE and msg_count > 0:
-                try:
-                    # 只查阅前 80 条消息行
-                    tail_lines = path.read_text(encoding="utf-8").splitlines()[1:81]
-                except OSError:
-                    tail_lines = []
-                for line in tail_lines:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        msg = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if not isinstance(msg, dict) or msg.get("role") != "user":
-                        continue
-                    content = msg.get("content")
-                    if isinstance(content, str) and content.strip():
-                        list_title = clip_session_title(content.strip())
-                        break  # 找到首条 user 文本后跳出
-            # 构建 SessionInfo，添加到返回列表
+                updated_at = time.time()
+            msg_count = _count_messages(path)
+            list_title = _derive_title(path, meta, msg_count)
             out.append(
                 SessionInfo(
                     key=key,
@@ -439,7 +443,6 @@ class SessionManager:
                     title=list_title,
                 )
             )
-        # 按 updated_at 降序排列，最新的排在前面
         out.sort(key=lambda i: i.updated_at, reverse=True)
         return out
 

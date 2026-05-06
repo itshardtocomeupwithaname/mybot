@@ -2,7 +2,7 @@ from mybot.session import Session
 
 
 def test_current_mode_and_plan_status_helpers():
-    from mybot.cli import _MODE_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _current_mode, _current_plan_status
+    from mybot.cli.plan_handlers import _MODE_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _current_mode, _current_plan_status
 
     session = Session.empty("chat-1")
     assert _current_mode(session) == "build"
@@ -15,7 +15,7 @@ def test_current_mode_and_plan_status_helpers():
 
 
 def test_toggle_agent_mode_build_to_plan_and_back():
-    from mybot.cli import _MODE_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _toggle_agent_mode
+    from mybot.cli.plan_handlers import _MODE_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _toggle_agent_mode
 
     session = Session.empty("chat-1")
     mode, status = _toggle_agent_mode(session)
@@ -30,7 +30,7 @@ def test_toggle_agent_mode_build_to_plan_and_back():
 
 
 def test_prompt_prefix_reflects_mode():
-    from mybot.cli import _MODE_METADATA_KEY, _prompt_prefix
+    from mybot.cli.plan_handlers import _MODE_METADATA_KEY, _prompt_prefix
 
     session = Session.empty("chat-1")
     assert "[BUILD]" in _prompt_prefix(session)

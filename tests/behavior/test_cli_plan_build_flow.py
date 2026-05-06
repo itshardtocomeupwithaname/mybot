@@ -5,7 +5,7 @@ from mybot.session import Session
 
 
 def test_approved_plan_prompt_is_ready_for_build_execution():
-    from mybot.cli import _PLAN_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _approved_plan_prompt
+    from mybot.cli.plan_handlers import _PLAN_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _approved_plan_prompt
 
     session = Session.empty("chat-1")
     plan = AgentPlan(

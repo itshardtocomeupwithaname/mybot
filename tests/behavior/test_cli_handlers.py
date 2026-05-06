@@ -1,6 +1,5 @@
 from pathlib import Path
 
-from mybot import cli
 from mybot.cli import commands, session_handlers
 from mybot.session import Session, SessionInfo, SessionManager
 
@@ -11,7 +10,7 @@ def test_handle_slash_session_new_returns_new_session(tmp_workdir):
     manager = SessionManager(tmp_workdir)
     session = Session.empty("current")
 
-    new_session, history = cli._handle_slash_new("/new", manager, session)
+    new_session, history = session_handlers._handle_slash_new("/new", manager, session)
 
     assert new_session.key != "current"
     assert history is new_session.messages
@@ -59,14 +58,14 @@ def test_handle_slash_compact_failure_path(monkeypatch, settings):
 
 
 def test_handle_slash_mcp_with_no_manager_returns_true():
-    assert cli._handle_slash_mcp("/mcp", None) is True
+    assert commands._handle_slash_mcp("/mcp", None) is True
 
 
 def test_handle_slash_session_new_is_no_longer_supported(tmp_workdir):
     manager = SessionManager(tmp_workdir)
     session = Session.empty("current")
 
-    result = cli._handle_slash_session("/session new", manager, session)
+    result = session_handlers._handle_slash_session("/session new", manager, session)
 
     assert result == (session, session.messages)
 
@@ -74,5 +73,5 @@ def test_handle_slash_session_new_is_no_longer_supported(tmp_workdir):
 def test_handle_slash_help_and_status(settings):
     session = Session.empty("current")
 
-    assert cli._handle_slash_help("/help") is True
-    assert cli._handle_slash_status("/status", settings, session) is True
+    assert commands._handle_slash_help("/help") is True
+    assert commands._handle_slash_status("/status", settings, session) is True

@@ -2,7 +2,7 @@ from mybot.planner import AgentPlan
 
 
 def test_render_approved_plan_prompt(settings):
-    from mybot.cli import _PLAN_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _approved_plan_prompt
+    from mybot.cli.plan_handlers import _PLAN_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _approved_plan_prompt
     from mybot.session import Session
 
     plan = AgentPlan(
@@ -30,7 +30,7 @@ def test_render_approved_plan_prompt(settings):
 
 
 def test_consume_plan_approval_transitions_status():
-    from mybot.cli import _PLAN_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _MODE_METADATA_KEY, _handle_slash_build
+    from mybot.cli.plan_handlers import _PLAN_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _MODE_METADATA_KEY, _handle_slash_build
     from mybot.session import Session
 
     plan = AgentPlan(
@@ -59,7 +59,7 @@ def test_consume_plan_approval_transitions_status():
 
 
 def test_handle_slash_plan_only_switches_mode(monkeypatch):
-    from mybot.cli import _MODE_METADATA_KEY, _handle_slash_plan
+    from mybot.cli.plan_handlers import _MODE_METADATA_KEY, _handle_slash_plan
     from mybot.session import Session
 
     session = Session.empty("chat-1")
@@ -69,7 +69,7 @@ def test_handle_slash_plan_only_switches_mode(monkeypatch):
 
 
 def test_plan_mode_input_generates_draft_plan(monkeypatch, settings):
-    from mybot.cli import _MODE_METADATA_KEY, _PLAN_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _maybe_generate_plan_in_plan_mode
+    from mybot.cli.plan_handlers import _MODE_METADATA_KEY, _PLAN_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _maybe_generate_plan_in_plan_mode
     from mybot.session import Session
 
     session = Session.empty("chat-1")

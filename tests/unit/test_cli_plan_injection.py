@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from mybot.cli import _PLAN_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _approved_plan_prompt
+from mybot.cli.plan_handlers import _PLAN_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _approved_plan_prompt
 from mybot.planner import AgentPlan
 from mybot.session import Session
 
@@ -29,7 +29,7 @@ def test_approved_plan_prompt_contains_execution_guide():
 
 
 def test_active_step_prompt_exposes_current_step():
-    from mybot.cli import _active_step_prompt
+    from mybot.cli.plan_handlers import _active_step_prompt
 
     session = Session.empty("chat-1")
     plan = AgentPlan(
@@ -74,7 +74,7 @@ def test_active_step_prompt_exposes_current_step():
 
 def test_advance_plan_steps_forward_on_tool_progress():
     from pathlib import Path
-    from mybot.cli import _advance_plan_if_useful_progress
+    from mybot.cli.plan_handlers import _advance_plan_if_useful_progress
 
     session = Session.empty("chat-1")
     plan = AgentPlan(
@@ -125,7 +125,7 @@ def test_advance_plan_steps_forward_on_tool_progress():
 
 
 def test_build_execution_injects_active_step_into_system(monkeypatch, settings):
-    from mybot.cli import (
+    from mybot.cli.plan_handlers import (
         _MODE_METADATA_KEY,
         _PLAN_METADATA_KEY,
         _PLAN_STATUS_METADATA_KEY,
@@ -183,7 +183,7 @@ def test_build_execution_injects_active_step_into_system(monkeypatch, settings):
     import types
     prompt_session = types.SimpleNamespace(prompt=lambda: "请帮我实现任务看板")
     from mybot.slash_commands import format_status
-    from mybot.cli import _PLAN_STATUS_METADATA_KEY
+    from mybot.cli.plan_handlers import _PLAN_STATUS_METADATA_KEY
 
     build_prompt_session = prompt_session
 
@@ -196,8 +196,9 @@ def test_build_execution_injects_active_step_into_system(monkeypatch, settings):
     history.append({"role": "user", "content": query})
 
     system_prompt_text = settings.model_id
-    approved_plan_text = cli_module._approved_plan_prompt(session)
-    active_step_text = cli_module._active_step_prompt(session)
+    from mybot.cli.plan_handlers import _approved_plan_prompt, _active_step_prompt
+    approved_plan_text = _approved_plan_prompt(session)
+    active_step_text = _active_step_prompt(session)
     final_system = system_prompt_text
     if approved_plan_text:
         final_system += "\n\n" + approved_plan_text

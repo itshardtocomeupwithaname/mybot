@@ -3,7 +3,7 @@ from mybot.session import Session
 
 
 def test_explicit_plan_then_build_flow(monkeypatch, settings):
-    from mybot.cli import (
+    from mybot.cli.plan_handlers import (
         _MODE_METADATA_KEY,
         _PLAN_METADATA_KEY,
         _PLAN_STATUS_METADATA_KEY,

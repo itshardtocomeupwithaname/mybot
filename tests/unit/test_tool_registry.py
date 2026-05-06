@@ -1,3 +1,4 @@
+from mybot.tools import registry
 from mybot.tools import definitions
 
 from tests.helpers import FakeLLMClient
@@ -22,7 +23,7 @@ class DummyMCPManager:
 
 
 def test_build_tool_registry_includes_subagent_and_compact(monkeypatch, settings):
-    monkeypatch.setattr(definitions, "SubagentManager", DummySubagentManager)
+    monkeypatch.setattr(registry, "SubagentManager", DummySubagentManager)
 
     handlers, tools = definitions.build_tool_registry(settings, FakeLLMClient())
 
@@ -52,7 +53,7 @@ def test_build_tool_registry_includes_subagent_and_compact(monkeypatch, settings
 
 
 def test_build_tool_registry_merges_mcp_tools(monkeypatch, settings):
-    monkeypatch.setattr(definitions, "SubagentManager", DummySubagentManager)
+    monkeypatch.setattr(registry, "SubagentManager", DummySubagentManager)
 
     handlers, tools = definitions.build_tool_registry(
         settings,
