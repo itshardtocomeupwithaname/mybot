@@ -1,5 +1,5 @@
-from mybot.agent import agent_loop
-from mybot.session import Session
+from mybot.runtime.agent import agent_loop
+from mybot.sessions import Session
 
 from tests.helpers import FakeLLMClient, text_response, tool_response
 

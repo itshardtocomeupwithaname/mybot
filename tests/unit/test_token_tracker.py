@@ -1,4 +1,5 @@
-from mybot.token_tracker import TokenTracker, TokenUsage
+from mybot.runtime.token_tracker import TokenTracker
+from mybot.llm.adapter import TokenUsage
 
 
 def test_token_tracker_adds_usage_and_estimates_cost():

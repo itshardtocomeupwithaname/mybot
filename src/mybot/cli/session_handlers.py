@@ -12,7 +12,7 @@ from rich.text import Text
 
 from mybot.cli._console import console
 
-from mybot.session import Session, SessionManager
+from mybot.sessions import Session, SessionManager
 
 log = logging.getLogger(__name__)
 

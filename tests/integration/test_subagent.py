@@ -1,4 +1,4 @@
-from mybot.subagent import SubagentManager
+from mybot.runtime.subagent import SubagentManager
 
 from tests.helpers import FakeLLMClient, text_response, tool_response
 

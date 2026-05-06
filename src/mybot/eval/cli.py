@@ -5,7 +5,7 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from mybot.config import load_settings
+from mybot.app.config import load_settings
 from mybot.eval.loader import filter_tasks, load_all_tasks
 from mybot.eval.report import make_run_output_dir, write_json_report, write_markdown_report
 from mybot.eval.runner import run_tasks

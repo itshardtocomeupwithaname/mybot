@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from mybot import skills_loader
+from mybot.app import skills_loader
 
 
 def test_build_skills_summary_uses_frontmatter_description(tmp_workdir: Path):

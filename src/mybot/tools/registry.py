@@ -7,9 +7,9 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from mybot.config import Settings
+from mybot.app.config import Settings
 from mybot.llm.adapter import LLMClient
-from mybot.subagent import SubagentManager
+from mybot.runtime.subagent import SubagentManager
 from mybot.tools.desktop.api import (
     run_click,
     run_click_text,

@@ -5,7 +5,7 @@ from enum import Enum
 from pydantic import BaseModel, Field
 
 from mybot.llm.adapter import LLMClient
-from mybot.structured import create_structured
+from mybot.planning.structured import create_structured
 
 
 RULE_CONFIDENCE_THRESHOLD = 0.75

@@ -6,18 +6,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from mybot.agent import ToolEvent, agent_loop
-from mybot.config import Settings, system_prompt
+from mybot.runtime.agent import ToolEvent, agent_loop
+from mybot.app.config import Settings
+from mybot.app.prompt import system_prompt
 from mybot.llm.adapter import LLMClient
-from mybot.session import DEFAULT_SESSION_TITLE, Session, SessionManager, clip_session_title
-from mybot.slash_commands import (
+from mybot.sessions import DEFAULT_SESSION_TITLE, Session, SessionManager, clip_session_title
+from mybot.cli.slash_commands import (
     format_mcp_status,
     format_slash_help,
     format_status,
     reset_remote_session,
 )
-from mybot.token_tracker import TokenTracker
-from mybot.tool_ui import summarize_tool_input, summarize_tool_output
+from mybot.runtime.token_tracker import TokenTracker
+from mybot.runtime.tool_ui import summarize_tool_input, summarize_tool_output
 from mybot.tools.definitions import ToolHandlers
 from mybot.transports.base import IncomingMessage, ReplyCallback, ReplyPayload, text_reply
 

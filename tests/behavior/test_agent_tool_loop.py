@@ -2,9 +2,9 @@ from io import StringIO
 
 from rich.console import Console
 
-from mybot.agent import agent_loop
+from mybot.runtime.agent import agent_loop
 from mybot.llm.adapter import LLMResponse, TextBlock, TokenUsage, ToolUseBlock
-from mybot.session import Session
+from mybot.sessions import Session
 
 from tests.helpers import FakeLLMClient, text_response, tool_response
 

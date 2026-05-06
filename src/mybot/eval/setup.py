@@ -5,8 +5,8 @@ import shutil
 from pathlib import Path
 
 from mybot.eval.models import EvalTask
-from mybot.skills_loader import sync_bundled_into_workspace
-from mybot.steering_sync import sync_steering_templates
+from mybot.app.skills_loader import sync_bundled_into_workspace
+from mybot.app.steering_sync import sync_steering_templates
 from mybot.tools.paths import safe_path
 
 

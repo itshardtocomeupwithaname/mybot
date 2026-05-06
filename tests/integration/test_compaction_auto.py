@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from mybot.compaction.auto import consolidate_session
-from mybot.session import METADATA_CONSOLIDATED_PREFIX, Session
+from mybot.sessions import METADATA_CONSOLIDATED_PREFIX, Session
 
 from tests.helpers import FakeLLMClient, text_response
 

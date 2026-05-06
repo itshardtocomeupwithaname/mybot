@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import json
 
-from mybot.agent import ToolEvent
-from mybot.message_router import (
+from mybot.runtime.agent import ToolEvent
+from mybot.runtime.message_router import (
     MessageRouter,
     extract_last_assistant_text,
     extract_remote_slash_command,
     make_session_key,
 )
-from mybot.session import Session, SessionManager
+from mybot.sessions import Session, SessionManager
 from mybot.transports.base import IncomingMessage, ReplyPayload
 
 

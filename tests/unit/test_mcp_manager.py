@@ -1,4 +1,4 @@
-from mybot.mcp_manager import MCPManager, _parse_mcp_servers
+from mybot.remote.mcp_manager import MCPManager, _parse_mcp_servers
 
 
 def test_parse_mcp_servers_normalizes_values():

@@ -13,10 +13,10 @@ from rich.text import Text
 
 from mybot.cli._console import console
 
-from mybot.intent import classify_intent
-from mybot.planner import AgentPlan, create_plan_text, format_plan_for_system, parse_plan_text, replan
-from mybot.progress import classify_step_type
-from mybot.session import Session
+from mybot.planning.intent import classify_intent
+from mybot.planning.planner import AgentPlan, create_plan_text, format_plan_for_system, parse_plan_text, replan
+from mybot.planning.progress import classify_step_type
+from mybot.sessions import Session
 
 log = logging.getLogger(__name__)
 
@@ -189,7 +189,7 @@ def _advance_plan_if_useful_progress(session: Session, history: list[dict], *, w
     recent_tools = _recent_tool_names(history)
     touched_files = _recent_touched_files(history)
 
-    from mybot.progress import judge_step_completion
+    from mybot.planning.progress import judge_step_completion
     completion = judge_step_completion(
         step=active,
         workspace=workspace,

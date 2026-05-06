@@ -9,7 +9,7 @@ from datetime import date
 from pathlib import Path
 
 # Re-export for backward compatibility: ``from mybot.config import system_prompt``
-from mybot.prompt import system_prompt  # noqa: F401
+from mybot.app.prompt import system_prompt  # noqa: F401
 
 CONFIG_FILENAME = "config.json"
 STATE_DIR_NAME = ".mybot"

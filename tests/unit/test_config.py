@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from mybot import config
-from mybot import prompt
+from mybot.app import config
+from mybot.app import prompt
 
 
 def test_ensure_config_file_creates_defaults(tmp_path: Path):

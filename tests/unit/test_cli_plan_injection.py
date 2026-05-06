@@ -1,8 +1,8 @@
 from pathlib import Path
 
 from mybot.cli.plan_handlers import _PLAN_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _approved_plan_prompt
-from mybot.planner import AgentPlan
-from mybot.session import Session
+from mybot.planning.planner import AgentPlan
+from mybot.sessions import Session
 
 
 def test_approved_plan_prompt_contains_execution_guide():
@@ -182,7 +182,7 @@ def test_build_execution_injects_active_step_into_system(monkeypatch, settings):
 
     import types
     prompt_session = types.SimpleNamespace(prompt=lambda: "请帮我实现任务看板")
-    from mybot.slash_commands import format_status
+    from mybot.cli.slash_commands import format_status
     from mybot.cli.plan_handlers import _PLAN_STATUS_METADATA_KEY
 
     build_prompt_session = prompt_session
@@ -190,7 +190,7 @@ def test_build_execution_injects_active_step_into_system(monkeypatch, settings):
     import mybot.cli as cli_module
     from rich.console import Console
     cli_module.console = Console(record=True, force_terminal=False)
-    tracker = __import__("mybot.token_tracker", fromlist=["TokenTracker"]).TokenTracker(model_id="fake-model")
+    tracker = __import__("mybot.runtime.token_tracker", fromlist=["TokenTracker"]).TokenTracker(model_id="fake-model")
     session.metadata.setdefault("mode", "build")
     query = "请帮我实现任务看板"
     history.append({"role": "user", "content": query})

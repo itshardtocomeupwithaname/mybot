@@ -2,7 +2,7 @@ import pytest
 
 from pydantic import BaseModel
 
-from mybot.structured import StructuredOutputError, create_structured, extract_json_object
+from mybot.planning.structured import StructuredOutputError, create_structured, extract_json_object
 from tests.helpers import FakeLLMClient, text_response
 
 

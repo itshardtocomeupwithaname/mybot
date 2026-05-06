@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from mybot.session import SessionManager
+from mybot.sessions import SessionManager
 
 
 def test_session_manager_save_and_reload(tmp_workdir: Path):

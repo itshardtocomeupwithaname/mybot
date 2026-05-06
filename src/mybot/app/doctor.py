@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-from mybot.config import load_and_sync_config_keys
+from mybot.app.config import load_and_sync_config_keys
 
 
 @dataclass(frozen=True)
@@ -69,7 +69,7 @@ def run_doctor(config_path: Path, *, timeout: float = 3.0) -> DoctorReport:
 
     workdir_raw = data.get("workdir")
     if workdir_raw is None or (isinstance(workdir_raw, str) and not workdir_raw.strip()):
-        from mybot.config import default_workdir
+        from mybot.app.config import default_workdir
 
         workdir = default_workdir()
     else:

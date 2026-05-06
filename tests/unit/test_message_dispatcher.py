@@ -3,8 +3,8 @@ from __future__ import annotations
 import threading
 import time
 
-from mybot.message_dispatcher import MessageDispatcher
-from mybot.message_router import MessageRouteDecision
+from mybot.runtime.message_dispatcher import MessageDispatcher
+from mybot.runtime.message_router import MessageRouteDecision
 from mybot.transports.base import IncomingMessage, ReplyPayload
 
 

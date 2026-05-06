@@ -13,7 +13,7 @@ from rich.text import Text
 
 from mybot.cli._console import console
 
-from mybot.config import load_and_sync_config_keys, resolve_config_path, save_config_dict
+from mybot.app.config import load_and_sync_config_keys, resolve_config_path, save_config_dict
 
 _CFG_STEPS = 4
 

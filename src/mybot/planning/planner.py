@@ -4,9 +4,9 @@ from collections.abc import Callable
 
 from pydantic import BaseModel, Field
 
-from mybot.intent import IntentPolicy
+from mybot.planning.intent import IntentPolicy
 from mybot.llm.adapter import LLMClient
-from mybot.structured import create_structured
+from mybot.planning.structured import create_structured
 
 
 class PlanStep(BaseModel):

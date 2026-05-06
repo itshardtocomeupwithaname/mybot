@@ -1,6 +1,6 @@
-from mybot.agent import build_api_messages
+from mybot.runtime.agent import build_api_messages
 from mybot.llm.openai_adapter import _anthropic_to_openai_messages
-from mybot.session import METADATA_CONSOLIDATED_PREFIX, Session
+from mybot.sessions import METADATA_CONSOLIDATED_PREFIX, Session
 
 
 def test_build_api_messages_without_consolidated_prefix_returns_tail_only():

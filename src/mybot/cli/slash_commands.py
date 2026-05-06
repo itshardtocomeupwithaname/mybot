@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from mybot.config import Settings
-from mybot.session import DEFAULT_SESSION_TITLE, Session, SessionManager
+from mybot.app.config import Settings
+from mybot.sessions import DEFAULT_SESSION_TITLE, Session, SessionManager
 
 
 def format_slash_help(*, mode: str) -> str:

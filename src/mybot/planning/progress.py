@@ -5,8 +5,8 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from mybot.llm.adapter import LLMClient
-from mybot.planner import AgentPlan, PlanStep
-from mybot.structured import create_structured
+from mybot.planning.planner import AgentPlan, PlanStep
+from mybot.planning.structured import create_structured
 
 
 class ProgressJudgment(BaseModel):

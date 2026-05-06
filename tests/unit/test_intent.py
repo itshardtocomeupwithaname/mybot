@@ -1,4 +1,4 @@
-from mybot.intent import IntentType, classify_intent_rule_based
+from mybot.planning.intent import IntentType, classify_intent_rule_based
 
 
 def test_rule_classifier_detects_debug_fix():

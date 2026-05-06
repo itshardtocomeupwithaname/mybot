@@ -1,5 +1,5 @@
-from mybot.planner import AgentPlan
-from mybot.session import Session
+from mybot.planning.planner import AgentPlan
+from mybot.sessions import Session
 
 
 def test_explicit_plan_then_build_flow(monkeypatch, settings):

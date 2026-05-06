@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from mybot.config import Settings
+from mybot.app.config import Settings
 from mybot.llm.adapter import LLMClient
 from mybot.llm.anthropic_adapter import AnthropicAdapter
 from mybot.llm.openai_adapter import OpenAIAdapter

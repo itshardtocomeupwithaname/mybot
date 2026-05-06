@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from mybot import config
-from mybot import doctor
+from mybot.app import config
+from mybot.app import doctor
 
 
 def test_doctor_reports_missing_config(tmp_path: Path):

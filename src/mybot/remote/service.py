@@ -4,15 +4,15 @@ from dataclasses import replace
 import logging
 from pathlib import Path
 
-from mybot.config import ensure_config_file, load_settings
+from mybot.app.config import ensure_config_file, load_settings
 from mybot.llm.client import create_llm_client
-from mybot.logging_setup import setup_logging
-from mybot.mcp_manager import MCPManager
-from mybot.message_dispatcher import MessageDispatcher
-from mybot.message_router import MessageRouter
-from mybot.session import SessionManager
-from mybot.skills_loader import sync_bundled_into_workspace
-from mybot.steering_sync import sync_steering_templates
+from mybot.app.logging_setup import setup_logging
+from mybot.remote.mcp_manager import MCPManager
+from mybot.runtime.message_dispatcher import MessageDispatcher
+from mybot.runtime.message_router import MessageRouter
+from mybot.sessions import SessionManager
+from mybot.app.skills_loader import sync_bundled_into_workspace
+from mybot.app.steering_sync import sync_steering_templates
 from mybot.tools.definitions import build_tool_registry
 from mybot.transports.qq import QQTransport
 

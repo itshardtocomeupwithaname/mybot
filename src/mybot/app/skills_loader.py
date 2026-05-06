@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 
 SKILL_FILENAME = "SKILL.md"
-BUNDLED_SKILLS_DIR = Path(__file__).parent / "bundled_skills"
+BUNDLED_SKILLS_DIR = Path(__file__).resolve().parent.parent / "bundled_skills"
 
 
 def _escape_xml(s: str) -> str:

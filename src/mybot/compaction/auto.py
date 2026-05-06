@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from mybot.llm.adapter import LLMClient
-from mybot.session import METADATA_CONSOLIDATED_PREFIX, Session
+from mybot.sessions import METADATA_CONSOLIDATED_PREFIX, Session
 
 log = logging.getLogger(__name__)
 

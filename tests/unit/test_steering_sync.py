@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from mybot import steering_sync
+from mybot.app import steering_sync
 
 
 def test_sync_steering_templates_copies_missing_without_overwriting(tmp_path: Path, monkeypatch):

@@ -1,4 +1,4 @@
-from mybot.session import Session
+from mybot.sessions import Session
 
 
 def test_current_mode_and_plan_status_helpers():

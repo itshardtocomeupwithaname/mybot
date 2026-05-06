@@ -16,12 +16,12 @@ from rich.console import Console
 from mybot.compaction.auto import consolidate_session
 from mybot.compaction.estimate import count_input_tokens
 from mybot.compaction.micro import micro_compact
-from mybot.config import Settings
+from mybot.app.config import Settings
 from mybot.llm.adapter import ContextLimitError, LLMClient, LLMResponse, LLMStream, TextBlock
-from mybot.logging_setup import log_tool_event
-from mybot.session import METADATA_CONSOLIDATED_PREFIX, Session, safe_session_filename
-from mybot.token_tracker import TokenTracker
-from mybot.tool_ui import render_tool_finish, render_tool_start
+from mybot.app.logging_setup import log_tool_event
+from mybot.sessions import METADATA_CONSOLIDATED_PREFIX, Session, safe_session_filename
+from mybot.runtime.token_tracker import TokenTracker
+from mybot.runtime.tool_ui import render_tool_finish, render_tool_start
 from mybot.tools.definitions import ToolHandlers
 
 log = logging.getLogger(__name__)

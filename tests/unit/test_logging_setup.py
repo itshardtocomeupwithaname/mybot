@@ -1,7 +1,7 @@
 import json
 import logging
 
-from mybot import logging_setup
+from mybot.app import logging_setup
 
 
 def test_log_tool_event_writes_jsonl(tmp_path, monkeypatch):

@@ -3,13 +3,13 @@ from __future__ import annotations
 import time
 from dataclasses import replace
 
-from mybot.agent import agent_loop
-from mybot.config import system_prompt
+from mybot.runtime.agent import agent_loop
+from mybot.app.prompt import system_prompt
 from mybot.eval.models import TaskExecutionResult, ToolCallRecord
-from mybot.intent import classify_intent
-from mybot.planner import AgentPlan, create_plan, format_plan_for_system
-from mybot.session import Session
-from mybot.token_tracker import TokenTracker
+from mybot.planning.intent import classify_intent
+from mybot.planning.planner import AgentPlan, create_plan, format_plan_for_system
+from mybot.sessions import Session
+from mybot.runtime.token_tracker import TokenTracker
 from mybot.tools.definitions import build_tool_registry
 
 from mybot.eval.task_types.workspace_task import _EVAL_EXECUTION_GUIDE, _classify_failure_category

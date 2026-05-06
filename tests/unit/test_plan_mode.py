@@ -1,9 +1,9 @@
-from mybot.planner import AgentPlan
+from mybot.planning.planner import AgentPlan
 
 
 def test_render_approved_plan_prompt(settings):
     from mybot.cli.plan_handlers import _PLAN_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _approved_plan_prompt
-    from mybot.session import Session
+    from mybot.sessions import Session
 
     plan = AgentPlan(
         goal="修复问题",
@@ -31,7 +31,7 @@ def test_render_approved_plan_prompt(settings):
 
 def test_consume_plan_approval_transitions_status():
     from mybot.cli.plan_handlers import _PLAN_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _MODE_METADATA_KEY, _handle_slash_build
-    from mybot.session import Session
+    from mybot.sessions import Session
 
     plan = AgentPlan(
         goal="修复问题",
@@ -60,7 +60,7 @@ def test_consume_plan_approval_transitions_status():
 
 def test_handle_slash_plan_only_switches_mode(monkeypatch):
     from mybot.cli.plan_handlers import _MODE_METADATA_KEY, _handle_slash_plan
-    from mybot.session import Session
+    from mybot.sessions import Session
 
     session = Session.empty("chat-1")
     handled = _handle_slash_plan("/plan", session=session, settings=object(), client=object())
@@ -70,7 +70,7 @@ def test_handle_slash_plan_only_switches_mode(monkeypatch):
 
 def test_plan_mode_input_generates_draft_plan(monkeypatch, settings):
     from mybot.cli.plan_handlers import _MODE_METADATA_KEY, _PLAN_METADATA_KEY, _PLAN_STATUS_METADATA_KEY, _maybe_generate_plan_in_plan_mode
-    from mybot.session import Session
+    from mybot.sessions import Session
 
     session = Session.empty("chat-1")
     session.metadata[_MODE_METADATA_KEY] = "plan"
@@ -115,8 +115,8 @@ def test_plan_mode_input_generates_draft_plan(monkeypatch, settings):
 
 
 def test_format_status_shows_mode_and_plan_status(settings):
-    from mybot.session import Session
-    from mybot.slash_commands import format_status
+    from mybot.sessions import Session
+    from mybot.cli.slash_commands import format_status
 
     session = Session.empty("chat-1")
     session.metadata["mode"] = "plan"

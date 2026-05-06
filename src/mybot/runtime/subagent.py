@@ -6,9 +6,9 @@ import logging
 import time
 from typing import Any, Callable
 
-from mybot.config import Settings
+from mybot.app.config import Settings
 from mybot.llm.adapter import LLMClient
-from mybot.logging_setup import log_tool_event
+from mybot.app.logging_setup import log_tool_event
 
 log = logging.getLogger(__name__)
 

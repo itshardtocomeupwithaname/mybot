@@ -8,7 +8,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 STEERING_FILENAMES = ("SOUL.md", "AGENTS.md", "TOOLS.md", "USER.md")
 
 

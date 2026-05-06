@@ -6,7 +6,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
-from mybot.message_router import MessageRouter, extract_remote_slash_command
+from mybot.runtime.message_router import MessageRouter, extract_remote_slash_command
 from mybot.transports.base import IncomingMessage, ReplyCallback, ReplyPayload, text_reply
 
 log = logging.getLogger(__name__)

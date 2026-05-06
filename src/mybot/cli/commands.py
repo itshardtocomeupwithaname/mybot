@@ -19,28 +19,28 @@ from rich.text import Text
 
 from mybot.cli._console import console
 
-from mybot.agent import agent_loop, _history_path_for_session, _prepare_request_context
-from mybot.config import (
+from mybot.runtime.agent import agent_loop, _history_path_for_session, _prepare_request_context
+from mybot.app.config import (
     credentials_configured,
     ensure_config_file,
     load_settings,
     system_prompt,
 )
-from mybot.doctor import format_doctor_report, run_doctor
+from mybot.app.doctor import format_doctor_report, run_doctor
 from mybot.llm.client import create_llm_client
-from mybot.logging_setup import setup_logging
-from mybot.mcp_manager import MCPManager
-from mybot.service import run_service
-from mybot.skills_loader import sync_bundled_into_workspace
-from mybot.slash_commands import format_slash_help, format_status
-from mybot.steering_sync import sync_steering_templates
-from mybot.session import (
+from mybot.app.logging_setup import setup_logging
+from mybot.remote.mcp_manager import MCPManager
+from mybot.remote.service import run_service
+from mybot.app.skills_loader import sync_bundled_into_workspace
+from mybot.cli.slash_commands import format_slash_help, format_status
+from mybot.app.steering_sync import sync_steering_templates
+from mybot.sessions import (
     DEFAULT_SESSION_TITLE,
     Session,
     SessionManager,
     clip_session_title,
 )
-from mybot.token_tracker import TokenTracker
+from mybot.runtime.token_tracker import TokenTracker
 from mybot.tools.definitions import build_tool_registry
 
 from mybot.cli.config_wizard import _resolve_cfg_path, run_interactive_config

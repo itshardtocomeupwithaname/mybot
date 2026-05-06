@@ -6,7 +6,7 @@ from mybot.eval.runner import build_summary, run_task
 from mybot.eval.strategies.fixup_strict import _approved_plan_prompt, _build_eval_plan
 from mybot.eval.strategies.fixup_strict import FixupStrictStrategy
 from mybot.eval.strategies.plan_then_execute import PlanThenExecuteStrategy
-from mybot.planner import AgentPlan
+from mybot.planning.planner import AgentPlan
 
 
 def test_build_summary_aggregates_results():

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
-from mybot.service import _normalized_qq_config
+from mybot.remote.service import _normalized_qq_config
 from mybot.transports.base import ReplyPayload, text_reply
 from mybot.transports.qq import QQTransport, _SdkQQRuntime, parse_qq_message
 

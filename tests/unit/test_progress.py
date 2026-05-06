@@ -1,4 +1,4 @@
-from mybot.progress import (
+from mybot.planning.progress import (
     looks_like_verification_command,
     looks_like_verification_failure,
     should_trigger_max_tool_rounds,

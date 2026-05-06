@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from mybot.cli import commands, session_handlers
-from mybot.session import Session, SessionInfo, SessionManager
+from mybot.sessions import Session, SessionInfo, SessionManager
 
 from tests.helpers import FakeLLMClient
 

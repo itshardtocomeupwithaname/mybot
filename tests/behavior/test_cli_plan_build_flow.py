@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from mybot.planner import AgentPlan
-from mybot.session import Session
+from mybot.planning.planner import AgentPlan
+from mybot.sessions import Session
 
 
 def test_approved_plan_prompt_is_ready_for_build_execution():

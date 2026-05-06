@@ -8,11 +8,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mybot.skills_loader import build_skills_summary
-from mybot.steering_sync import read_steering_file
+from mybot.app.skills_loader import build_skills_summary
+from mybot.app.steering_sync import read_steering_file
 
 if TYPE_CHECKING:
-    from mybot.config import Settings
+    from mybot.app.config import Settings
 
 log = logging.getLogger(__name__)
 
