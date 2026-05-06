@@ -26,7 +26,12 @@ def test_agent_loop_handles_plain_text_reply(settings):
 
 
 def test_agent_loop_skips_empty_assistant_reply(settings):
-    client = FakeLLMClient(responses=[LLMResponse(content=[], stop_reason="end_turn")])
+    client = FakeLLMClient(
+        responses=[
+            LLMResponse(content=[], stop_reason="end_turn"),
+            text_response("reply after retry", output_tokens=5),
+        ]
+    )
     session = Session.empty("chat-empty")
     session.messages.append({"role": "user", "content": "hi"})
 
@@ -40,5 +45,34 @@ def test_agent_loop_skips_empty_assistant_reply(settings):
         console=None,
         tracker=None,
     )
+
+    assert session.messages[-1]["role"] == "assistant"
+    assert session.messages[-1]["content"][0]["text"] == "reply after retry"
+
+
+def test_agent_loop_raises_after_repeated_empty_assistant_reply(settings):
+    client = FakeLLMClient(
+        responses=[
+            LLMResponse(content=[], stop_reason="end_turn"),
+            LLMResponse(content=[], stop_reason="end_turn"),
+        ]
+    )
+    session = Session.empty("chat-empty-fail")
+    session.messages.append({"role": "user", "content": "hi"})
+
+    try:
+        agent_loop(
+            session,
+            settings=settings,
+            client=client,
+            system="system",
+            tool_handlers={},
+            tools=[],
+            console=None,
+            tracker=None,
+        )
+        assert False, "expected empty assistant response error"
+    except RuntimeError as exc:
+        assert str(exc) == "provider returned empty assistant response"
 
     assert session.messages == [{"role": "user", "content": "hi"}]

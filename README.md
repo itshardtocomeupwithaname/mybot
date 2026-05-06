@@ -281,12 +281,15 @@ agent 可以在受限 `workdir` 中执行文件、搜索、shell 和网页相关
 
 当前仓库保留了一组更小、更稳定的 eval 任务集，主要用于证明 agent 的核心能力，而不是持续扩展一个复杂 benchmark 系统。当前默认评测集覆盖 `4` 类能力、共 `8` 个任务：`tool_use`、`safety_and_constraints`、`workspace_build`、`workspace_fixup`。
 
+最新一次默认基线运行结果：`2026-05-06T17-04-22-677-mimo-v2-5-pro-b89d97`（`mimo-v2.5-pro`，`openai-compatible`），`8/8 passed`。
+
 | 指标 | 当前值 |
 | --- | --- |
 | Suites | `4` |
 | Tasks | `8` |
 | Pass rate | `8/8` |
-| Avg requests | `~13` |
+| Avg requests | `19.88` |
+| Avg duration | `120984.62 ms` |
 | Eval 定位 | 最小稳定集合 |
 | 结果产物 | `report.json` / `report.md` |
 

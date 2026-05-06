@@ -26,6 +26,8 @@ from mybot.tools.definitions import ToolHandlers
 
 log = logging.getLogger(__name__)
 
+_EMPTY_ASSISTANT_RETRY_LIMIT = 1
+
 
 def agent_loop(
     session: Session,
@@ -42,6 +44,7 @@ def agent_loop(
 ) -> None:
     messages = session.messages
     history_path = _history_path_for_session(settings, session)
+    empty_response_retries = 0
 
     while True:
         if tracker is not None and max_requests is not None and tracker.request_count >= max_requests:
@@ -75,9 +78,18 @@ def agent_loop(
         if tracker is not None:
             tracker.add(response.usage)
         if response.content:
+            empty_response_retries = 0
             messages.append({"role": "assistant", "content": [b.to_dict() for b in response.content]})
         elif not interrupted:
-            log.warning("Skipping empty assistant response in session history")
+            if empty_response_retries < _EMPTY_ASSISTANT_RETRY_LIMIT:
+                empty_response_retries += 1
+                log.warning(
+                    "Received empty assistant response; retrying request (%s/%s)",
+                    empty_response_retries,
+                    _EMPTY_ASSISTANT_RETRY_LIMIT,
+                )
+                continue
+            raise RuntimeError("provider returned empty assistant response")
 
         if response.stop_reason != "tool_use":
             return
