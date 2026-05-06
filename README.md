@@ -85,14 +85,15 @@ Eval Runner -> isolated task workspace -> agent execution -> automatic checks ->
 
 核心模块包括：
 
-- `cli.py`：Typer + Rich REPL、`Tab` 模式切换、配置向导、session 切换与 slash commands
-- `agent.py`：主循环、streaming、tool loop、context compaction 触发与工具事件输出
-- `config.py`：配置加载、默认值、system prompt 组装、steering / skills 注入
-- `intent.py` / `planner.py` / `structured.py`：意图分类、结构化计划输出与 Plan/Build 交互基础设施
-- `session.py`：多会话持久化、标题裁剪、JSONL 存储
-- `llm/adapter.py`：LLM provider 抽象层，内置限流重试（指数退避 + 抖动，最多 3 次），支持 Anthropic 和 OpenAI
-- `tools/`：shell、filesystem、search、web、patch 等工具定义与实现
-- `eval/`：suite 化评测框架，包含任务加载、task type 执行、checks 和报告输出
+- `cli/`：Typer + Rich REPL、`Tab` 模式切换、配置向导、session 切换、slash commands
+- `runtime/`：agent 主循环、subagent、消息路由与分发、tool UI、token usage 跟踪
+- `app/`：配置加载、system prompt、日志初始化、doctor、自带技能与 steering 模板同步
+- `planning/`：意图分类、结构化计划输出、Plan/Build 交互基础设施、进度判断
+- `sessions/`：多会话持久化、标题裁剪、JSONL 存储与会话列表
+- `llm/`：provider 抽象层与适配器实现，内置限流重试（指数退避 + 抖动，最多 3 次）
+- `tools/`：shell、filesystem、search、web、patch、desktop automation 等工具定义与实现
+- `remote/`：远程服务入口与 MCP manager
+- `eval/`：suite 化评测框架，包含任务加载、task type 执行、checks 与报告输出
 
 ## 工作流程
 
@@ -385,32 +386,37 @@ mybot/
 │   ├── integration/
 │   └── smoke/
 └── src/mybot/
-    ├── agent.py
-    ├── cli.py
-    ├── config.py
-    ├── eval/
-    ├── message_dispatcher.py
-    ├── message_router.py
-    ├── session.py
-    ├── subagent.py
+    ├── __init__.py
+    ├── __main__.py
+    ├── app/
+    ├── bundled_skills/
+    ├── cli/
     ├── compaction/
+    ├── eval/
     ├── llm/
-    │   ├── adapter.py    # LLM provider 抽象 + 限流重试
+    │   ├── adapter.py
+    │   ├── anthropic_adapter.py
+    │   ├── openai_adapter.py
     │   └── client.py
+    ├── planning/
+    ├── remote/
+    ├── runtime/
+    ├── sessions/
     ├── templates/
     ├── tools/
     └── transports/
 ```
 
-阅读源码时，建议优先从以下文件开始：
+阅读源码时，建议优先从以下位置开始：
 
-1. `src/mybot/agent.py`：理解主循环、tool use 和 compaction 触发
-2. `src/mybot/cli.py`：理解 REPL、`Tab` 模式切换、Plan/Build 状态流和会话切换
-3. `src/mybot/config.py`：理解配置、system prompt 和 steering 注入
-4. `src/mybot/session.py`：理解会话持久化与历史组织
-5. `src/mybot/intent.py`、`src/mybot/planner.py`、`src/mybot/structured.py`：理解规划模式的结构化输出链路
-6. `src/mybot/llm/adapter.py`：理解 LLM provider 抽象与限流重试机制
-7. `src/mybot/eval/`：理解 suite loader、task type、checks 与报告输出
+1. `src/mybot/runtime/agent.py`：理解主循环、tool use 和 compaction 触发
+2. `src/mybot/cli/commands.py`：理解 REPL、命令分发、Plan/Build 状态流和会话切换
+3. `src/mybot/app/config.py` 与 `src/mybot/app/prompt.py`：理解配置、system prompt 和 steering 注入
+4. `src/mybot/sessions/manager.py`：理解会话持久化与历史组织
+5. `src/mybot/planning/`：理解意图分类、计划生成、结构化输出与进度判断
+6. `src/mybot/llm/adapter.py`、`src/mybot/llm/anthropic_adapter.py`、`src/mybot/llm/openai_adapter.py`：理解 LLM 抽象、provider 适配与限流重试
+7. `src/mybot/tools/registry.py` 与 `src/mybot/tools/schemas.py`：理解工具注册与 schema 声明
+8. `src/mybot/eval/`：理解 suite loader、task type、checks 与报告输出
 
 ## 其他说明
 
