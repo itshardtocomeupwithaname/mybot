@@ -85,8 +85,8 @@ Eval Runner -> isolated task workspace -> agent execution -> automatic checks ->
 
 核心模块包括：
 
-- `cli/`：Typer + Rich REPL、`Tab` 模式切换、配置向导、session 切换、slash commands
-- `runtime/`：agent 主循环、subagent、消息路由与分发、tool UI、token usage 跟踪
+- `cli/`：Typer + Rich REPL、`Tab` 模式切换、配置向导、session 切换、slash command 展示与处理入口
+- `runtime/`：agent 主循环编排、上下文准备、流式请求处理、工具执行、subagent、消息路由与分发、tool UI、token usage 跟踪
 - `app/`：配置加载、system prompt、日志初始化、doctor、自带技能与 steering 模板同步
 - `planning/`：意图分类、结构化计划输出、Plan/Build 交互基础设施、进度判断
 - `sessions/`：多会话持久化、标题裁剪、JSONL 存储与会话列表
@@ -409,8 +409,8 @@ mybot/
 
 阅读源码时，建议优先从以下位置开始：
 
-1. `src/mybot/runtime/agent.py`：理解主循环、tool use 和 compaction 触发
-2. `src/mybot/cli/commands.py`：理解 REPL、命令分发、Plan/Build 状态流和会话切换
+1. `src/mybot/runtime/agent.py`：理解主循环编排；细节实现拆在 `agent_context.py`、`agent_stream.py`、`agent_tools.py`
+2. `src/mybot/cli/commands.py`：理解 REPL、命令分发、Plan/Build 状态流和会话切换；`cli/slash_commands.py` 负责 slash 文案格式化
 3. `src/mybot/app/config.py` 与 `src/mybot/app/prompt.py`：理解配置、system prompt 和 steering 注入
 4. `src/mybot/sessions/manager.py`：理解会话持久化与历史组织
 5. `src/mybot/planning/`：理解意图分类、计划生成、结构化输出与进度判断

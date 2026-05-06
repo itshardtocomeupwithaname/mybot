@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Callable
 
 from mybot.runtime.agent import ToolEvent, agent_loop
@@ -11,25 +9,21 @@ from mybot.app.config import Settings
 from mybot.app.prompt import system_prompt
 from mybot.llm.adapter import LLMClient
 from mybot.sessions import DEFAULT_SESSION_TITLE, Session, SessionManager, clip_session_title
-from mybot.cli.slash_commands import (
-    format_mcp_status,
-    format_slash_help,
-    format_status,
-    reset_remote_session,
+from mybot.runtime.message_reply import (
+    TOOL_EVENT_MODE_FINISH,
+    TOOL_EVENT_MODE_OFF,
+    TOOL_EVENT_MODE_START_AND_FINISH,
+    build_tool_event_callback,
+    extract_last_assistant_text,
+    extract_screenshot_paths,
+    normalize_tool_event_mode,
 )
+from mybot.runtime.remote_commands import extract_remote_slash_command, handle_remote_command
 from mybot.runtime.token_tracker import TokenTracker
-from mybot.runtime.tool_ui import summarize_tool_input, summarize_tool_output
 from mybot.tools.definitions import ToolHandlers
-from mybot.transports.base import IncomingMessage, ReplyCallback, ReplyPayload, text_reply
+from mybot.transports.base import IncomingMessage, ReplyCallback, ReplyPayload
 
 log = logging.getLogger(__name__)
-
-_TOOL_EVENT_MODE_OFF = "off"
-_TOOL_EVENT_MODE_FINISH = "finish"
-_TOOL_EVENT_MODE_START_AND_FINISH = "start_and_finish"
-_REMOTE_SLASH_COMMANDS = frozenset({"/help", "/status", "/new", "/mcp"})
-_ZERO_WIDTH_CHARS = "\u200b\u200c\u200d\ufeff"
-
 
 @dataclass(frozen=True)
 class MessageRouteDecision:
@@ -42,29 +36,6 @@ def make_session_key(incoming: IncomingMessage) -> str:
     scope = "group" if incoming.is_group else "private"
     owner = incoming.conversation_id if incoming.is_group else incoming.sender_id
     return f"{incoming.transport}:{scope}:{owner}"
-
-
-def extract_last_assistant_text(session: Session) -> str:
-    for msg in reversed(session.messages):
-        if msg.get("role") != "assistant":
-            continue
-        content = msg.get("content")
-        if isinstance(content, str):
-            text = content.strip()
-            if text:
-                return text
-            continue
-        if not isinstance(content, list):
-            continue
-        parts: list[str] = []
-        for block in content:
-            if isinstance(block, dict) and block.get("type") == "text":
-                text = str(block.get("text") or "").strip()
-                if text:
-                    parts.append(text)
-        if parts:
-            return "\n".join(parts)
-    return "已完成，但没有生成文本回复。"
 
 
 class MessageRouter:
@@ -82,7 +53,7 @@ class MessageRouter:
         allow_user_discovery: bool = False,
         require_at: bool = True,
         max_reply_images: int = 5,
-        tool_event_mode: str = _TOOL_EVENT_MODE_START_AND_FINISH,
+        tool_event_mode: str = TOOL_EVENT_MODE_START_AND_FINISH,
         tracker_factory: Callable[[], TokenTracker] | None = None,
         run_agent: Callable[..., None] = agent_loop,
     ) -> None:
@@ -97,7 +68,7 @@ class MessageRouter:
         self._allow_user_discovery = allow_user_discovery
         self._require_at = require_at
         self._max_reply_images = max(1, max_reply_images)
-        self._tool_event_mode = _normalize_tool_event_mode(tool_event_mode)
+        self._tool_event_mode = normalize_tool_event_mode(tool_event_mode)
         self._tracker_factory = tracker_factory
         self._run_agent = run_agent
 
@@ -166,7 +137,7 @@ class MessageRouter:
         system = system_prompt(self._settings, mcp_tools=self._mcp_tools)
         tracker = self._tracker_factory() if self._tracker_factory is not None else None
         start_index = len(session.messages)
-        tool_event_callback = _build_tool_event_callback(
+        tool_event_callback = build_tool_event_callback(
             progress_reply,
             mode=self._tool_event_mode,
         )
@@ -195,7 +166,7 @@ class MessageRouter:
 
         self._session_manager.save(session)
         reply_text = extract_last_assistant_text(session)
-        image_paths, total_images = _extract_screenshot_paths(
+        image_paths, total_images = extract_screenshot_paths(
             session.messages[start_index:],
             workdir=self._settings.workdir,
             max_images=self._max_reply_images,
@@ -234,138 +205,12 @@ class MessageRouter:
         key: str,
         session: Session,
     ) -> ReplyPayload | None:
-        if command == "/help":
-            return text_reply(format_slash_help(mode="remote"))
-        if command == "/status":
-            return text_reply(
-                format_status(
-                    mode=f"remote/{self._settings.server.get('transport', 'qq')}",
-                    settings=self._settings,
-                    session=session,
-                    session_key=key,
-                )
-            )
-        if command == "/mcp":
-            return text_reply(
-                format_mcp_status(
-                    mcp_server_info=self._mcp_server_info,
-                    mcp_tools=self._mcp_tools,
-                )
-            )
-        if command == "/new":
-            reset_remote_session(self._session_manager, key)
-            return text_reply(f"已开启新会话。\nsession: {key}")
-        return None
-
-
-def extract_remote_slash_command(text: str) -> str | None:
-    cleaned = _normalize_remote_command_text(text)
-    if not cleaned.startswith("/"):
-        return None
-    token = cleaned.split(maxsplit=1)[0].lower()
-    return token if token in _REMOTE_SLASH_COMMANDS else None
-
-
-def _normalize_remote_command_text(text: str) -> str:
-    normalized = str(text or "").replace("／", "/")
-    normalized = normalized.translate({ord(ch): None for ch in _ZERO_WIDTH_CHARS})
-    return normalized.strip()
-
-
-def _extract_screenshot_paths(messages: list[dict], *, workdir: Path, max_images: int) -> tuple[list[str], int]:
-    all_paths: list[str] = []
-    for msg in messages:
-        if msg.get("role") != "user":
-            continue
-        content = msg.get("content")
-        if not isinstance(content, list):
-            continue
-        for part in content:
-            if not isinstance(part, dict) or part.get("type") != "tool_result":
-                continue
-            payload = _parse_tool_result_payload(part.get("content"))
-            if not isinstance(payload, dict):
-                continue
-            if str(payload.get("kind") or "") != "desktop.screenshot":
-                continue
-            path = _resolve_image_path(payload, workdir)
-            if path is not None:
-                all_paths.append(str(path))
-    return all_paths[:max_images], len(all_paths)
-
-
-def _normalize_tool_event_mode(mode: str | None) -> str:
-    normalized = str(mode or _TOOL_EVENT_MODE_START_AND_FINISH).strip().lower()
-    if normalized in {_TOOL_EVENT_MODE_OFF, "none", "false", "0"}:
-        return _TOOL_EVENT_MODE_OFF
-    if normalized in {_TOOL_EVENT_MODE_FINISH, "finish_only"}:
-        return _TOOL_EVENT_MODE_FINISH
-    return _TOOL_EVENT_MODE_START_AND_FINISH
-
-
-def _build_tool_event_callback(
-    progress_reply: ReplyCallback | None,
-    *,
-    mode: str,
-) -> Callable[[ToolEvent], None] | None:
-    if progress_reply is None or mode == _TOOL_EVENT_MODE_OFF:
-        return None
-
-    def _callback(event: ToolEvent) -> None:
-        if mode == _TOOL_EVENT_MODE_FINISH and event.phase != "finish":
-            return
-        text = format_tool_event(event)
-        if text:
-            progress_reply(text_reply(text))
-
-    return _callback
-
-
-def format_tool_event(event: ToolEvent) -> str:
-    if event.phase == "start":
-        lines = [f"[tool] {event.tool_name} 正在执行"]
-        args = summarize_tool_input(event.tool_input)
-        if args:
-            lines.append(f"args: {args}")
-        return "\n".join(lines)
-
-    if event.phase == "finish":
-        success = event.status == "success"
-        status_text = "执行成功" if success else "执行失败"
-        duration = event.duration_ms if event.duration_ms is not None else 0
-        lines = [f"[tool] {event.tool_name} {status_text} · {duration}ms"]
-        preview = summarize_tool_output(
-            event.tool_name,
-            event.tool_input,
-            event.output or "",
-            event.error_message,
+        return handle_remote_command(
+            command,
+            key=key,
+            session=session,
+            settings=self._settings,
+            session_manager=self._session_manager,
+            mcp_server_info=self._mcp_server_info,
+            mcp_tools=self._mcp_tools,
         )
-        if preview:
-            label = "result" if success else "error"
-            lines.append(f"{label}: {preview}")
-        return "\n".join(lines)
-
-    return ""
-
-
-def _parse_tool_result_payload(content: object) -> dict | None:
-    if not isinstance(content, str):
-        return None
-    try:
-        payload = json.loads(content)
-    except json.JSONDecodeError:
-        return None
-    return payload if isinstance(payload, dict) else None
-
-
-def _resolve_image_path(payload: dict, workdir: Path) -> Path | None:
-    abs_path_raw = payload.get("abs_path")
-    if isinstance(abs_path_raw, str) and abs_path_raw.strip():
-        path = Path(abs_path_raw).expanduser().resolve()
-        return path if path.is_file() else None
-
-    rel_path_raw = payload.get("path")
-    if isinstance(rel_path_raw, str) and rel_path_raw.strip():
-        path = (workdir / rel_path_raw).resolve()
-        return path if path.is_file() else None
-    return None

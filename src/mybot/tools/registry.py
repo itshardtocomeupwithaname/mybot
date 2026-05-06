@@ -35,222 +35,142 @@ from mybot.tools.web import run_web_fetch, run_web_search
 ToolHandlers = dict[str, Callable[..., str]]
 
 
-def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
+def _make_handler_factory(settings: Settings) -> Callable[..., Callable[..., str]]:
+    """Build small tool handlers from declarative specs.
+
+    Each generated handler accepts arbitrary tool kwargs, merges defaults, injects
+    ``settings.workdir`` when needed, and forwards to the underlying implementation.
+    """
     wd = settings.workdir
 
-    def bash_handler(command: str, background: bool = False, name: str | None = None, **_kw) -> str:
-        return run_bash(command, wd, background=background, name=name)
+    def _factory(
+        fn: Callable[..., str],
+        *,
+        positional: tuple[str, ...] = (),
+        defaults: dict[str, Any] | None = None,
+        fixed: dict[str, Any] | None = None,
+        workdir_position: str | None = None,
+    ) -> Callable[..., str]:
+        default_values = defaults or {}
+        fixed_values = fixed or {}
 
-    def read_file_handler(
-        path: str,
-        limit: int | None = None,
-        offset: int = 1,
-        show_line_numbers: bool = True,
-        **_kw,
-    ) -> str:
-        return run_read(path, wd, limit=limit, offset=offset, show_line_numbers=show_line_numbers)
+        def _handler(**kwargs: Any) -> str:
+            data = {**default_values, **kwargs}
+            args = [data.pop(name) for name in positional]
+            if workdir_position == "first":
+                args.insert(0, wd)
+            elif workdir_position == "last":
+                args.append(wd)
+            return fn(*args, **data, **fixed_values)
 
-    def write_file_handler(path: str, content: str, **_kw) -> str:
-        return run_write(path, content, wd)
+        return _handler
 
-    def replace_in_file_handler(
-        path: str,
-        old_text: str,
-        new_text: str,
-        expected_count: int | None = None,
-        replace_all: bool = False,
-        **_kw,
-    ) -> str:
-        return run_replace_in_file(
-            path,
-            old_text,
-            new_text,
-            wd,
-            expected_count=expected_count,
-            replace_all=replace_all,
-        )
+    return _factory
 
-    def apply_patch_handler(patch: str, **_kw) -> str:
-        return run_apply_patch(patch, wd)
 
-    def glob_handler(
-        pattern: str,
-        path: str = ".",
-        max_results: int = 200,
-        include_dirs: bool = False,
-        **_kw,
-    ) -> str:
-        return run_glob(pattern, wd, path=path, max_results=max_results, include_dirs=include_dirs)
-
-    def grep_handler(
-        pattern: str,
-        path: str = ".",
-        include: str | None = None,
-        exclude: str | None = None,
-        case_sensitive: bool = False,
-        max_matches: int = 200,
-        context: int = 0,
-        **_kw,
-    ) -> str:
-        return run_grep(
-            pattern,
-            wd,
-            path=path,
-            include=include,
-            exclude=exclude,
-            case_sensitive=case_sensitive,
-            max_matches=max_matches,
-            context=context,
-        )
-
-    def web_search_handler(
-        query: str, max_results: int | None = None, **_kw: Any
-    ) -> str:
-        return run_web_search(
-            query,
-            max_results,
-            provider=settings.web_search_provider,
-            tavily_api_key=settings.tavily_api_key,
-            timeout=settings.web_search_timeout,
-        )
-
-    def web_fetch_handler(url: str, max_chars: int | None = None, **_kw: Any) -> str:
-        return run_web_fetch(url, max_chars)
-
-    def open_app_handler(
-        app: str | None = None,
-        path: str | None = None,
-        args: list[str] | None = None,
-        **_kw: Any,
-    ) -> str:
-        return run_open_app(wd, app=app, path=path, args=args)
-
-    def open_url_handler(url: str, **_kw: Any) -> str:
-        return run_open_url(wd, url=url)
-
-    def list_windows_handler(title_contains: str | None = None, **_kw: Any) -> str:
-        return run_list_windows(wd, title_contains=title_contains)
-
-    def focus_window_handler(
-        window_id: str | None = None,
-        title_contains: str | None = None,
-        **_kw: Any,
-    ) -> str:
-        return run_focus_window(wd, window_id=window_id, title_contains=title_contains)
-
-    def type_text_handler(text: str, interval_ms: int = 0, **_kw: Any) -> str:
-        return run_type_text(wd, text=text, interval_ms=interval_ms)
-
-    def press_keys_handler(keys: list[str], **_kw: Any) -> str:
-        return run_press_keys(wd, keys=keys)
-
-    def scroll_handler(amount: int, **_kw: Any) -> str:
-        return run_scroll(wd, amount=amount)
-
-    def click_handler(
-        x: int,
-        y: int,
-        button: str = "left",
-        clicks: int = 1,
-        relative_to: str = "screen",
-        window_id: str | None = None,
-        **_kw: Any,
-    ) -> str:
-        return run_click(
-            wd,
-            x=x,
-            y=y,
-            button=button,
-            clicks=clicks,
-            relative_to=relative_to,
-            window_id=window_id,
-        )
-
-    def screenshot_handler(target: str = "screen", window_id: str | None = None, **_kw: Any) -> str:
-        return run_screenshot(wd, target=target, window_id=window_id)
-
-    def crop_screenshot_handler(
-        path: str,
-        x: int,
-        y: int,
-        width: int,
-        height: int,
-        **_kw: Any,
-    ) -> str:
-        return run_crop_screenshot(wd, path=path, x=x, y=y, width=width, height=height)
-
-    def ocr_screenshot_handler(
-        path: str,
-        min_confidence: float = 0.0,
-        **_kw: Any,
-    ) -> str:
-        return run_ocr_screenshot(wd, path=path, min_confidence=min_confidence)
-
-    def locate_text_handler(
-        path: str,
-        query: str,
-        match_mode: str = "contains",
-        case_sensitive: bool = False,
-        index: int | None = None,
-        min_confidence: float = 0.0,
-        **_kw: Any,
-    ) -> str:
-        return run_locate_text(
-            wd,
-            path=path,
-            query=query,
-            match_mode=match_mode,
-            case_sensitive=case_sensitive,
-            index=index,
-            min_confidence=min_confidence,
-        )
-
-    def click_text_handler(
-        path: str,
-        query: str,
-        match_mode: str = "contains",
-        case_sensitive: bool = False,
-        index: int = 0,
-        button: str = "left",
-        clicks: int = 1,
-        min_confidence: float = 0.0,
-        **_kw: Any,
-    ) -> str:
-        return run_click_text(
-            wd,
-            path=path,
-            query=query,
-            match_mode=match_mode,
-            case_sensitive=case_sensitive,
-            index=index,
-            button=button,
-            clicks=clicks,
-            min_confidence=min_confidence,
-        )
-
+def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
+    make = _make_handler_factory(settings)
     return {
-        "bash": bash_handler,
-        "read_file": read_file_handler,
-        "write_file": write_file_handler,
-        "replace_in_file": replace_in_file_handler,
-        "apply_patch": apply_patch_handler,
-        "glob": glob_handler,
-        "grep": grep_handler,
-        "web_search": web_search_handler,
-        "web_fetch": web_fetch_handler,
-        "open_app": open_app_handler,
-        "open_url": open_url_handler,
-        "list_windows": list_windows_handler,
-        "focus_window": focus_window_handler,
-        "type_text": type_text_handler,
-        "press_keys": press_keys_handler,
-        "scroll": scroll_handler,
-        "click": click_handler,
-        "screenshot": screenshot_handler,
-        "crop_screenshot": crop_screenshot_handler,
-        "ocr_screenshot": ocr_screenshot_handler,
-        "locate_text": locate_text_handler,
-        "click_text": click_text_handler,
+        "bash": make(run_bash, positional=("command",), defaults={"background": False, "name": None}, workdir_position="last"),
+        "read_file": make(run_read, positional=("path",), defaults={"limit": None, "offset": 1, "show_line_numbers": True}, workdir_position="last"),
+        "write_file": make(run_write, positional=("path", "content"), workdir_position="last"),
+        "replace_in_file": make(
+            run_replace_in_file,
+            positional=("path", "old_text", "new_text"),
+            defaults={"expected_count": None, "replace_all": False},
+            workdir_position="last",
+        ),
+        "apply_patch": make(run_apply_patch, positional=("patch",), workdir_position="last"),
+        "glob": make(
+            run_glob,
+            positional=("pattern",),
+            defaults={"path": ".", "max_results": 200, "include_dirs": False},
+            workdir_position="last",
+        ),
+        "grep": make(
+            run_grep,
+            positional=("pattern",),
+            defaults={
+                "path": ".",
+                "include": None,
+                "exclude": None,
+                "case_sensitive": False,
+                "max_matches": 200,
+                "context": 0,
+            },
+            workdir_position="last",
+        ),
+        "web_search": make(
+            run_web_search,
+            positional=("query",),
+            defaults={"max_results": None},
+            fixed={
+                "provider": settings.web_search_provider,
+                "tavily_api_key": settings.tavily_api_key,
+                "timeout": settings.web_search_timeout,
+            },
+        ),
+        "web_fetch": make(run_web_fetch, positional=("url",), defaults={"max_chars": None}),
+        "open_app": make(run_open_app, defaults={"app": None, "path": None, "args": None}, workdir_position="first"),
+        "open_url": make(run_open_url, defaults={"url": None}, workdir_position="first"),
+        "list_windows": make(run_list_windows, defaults={"title_contains": None}, workdir_position="first"),
+        "focus_window": make(
+            run_focus_window,
+            defaults={"window_id": None, "title_contains": None},
+            workdir_position="first",
+        ),
+        "type_text": make(run_type_text, defaults={"text": None, "interval_ms": 0}, workdir_position="first"),
+        "press_keys": make(run_press_keys, defaults={"keys": None}, workdir_position="first"),
+        "scroll": make(run_scroll, defaults={"amount": None}, workdir_position="first"),
+        "click": make(
+            run_click,
+            defaults={
+                "x": None,
+                "y": None,
+                "button": "left",
+                "clicks": 1,
+                "relative_to": "screen",
+                "window_id": None,
+            },
+            workdir_position="first",
+        ),
+        "screenshot": make(run_screenshot, defaults={"target": "screen", "window_id": None}, workdir_position="first"),
+        "crop_screenshot": make(
+            run_crop_screenshot,
+            defaults={"path": None, "x": None, "y": None, "width": None, "height": None},
+            workdir_position="first",
+        ),
+        "ocr_screenshot": make(
+            run_ocr_screenshot,
+            defaults={"path": None, "min_confidence": 0.0},
+            workdir_position="first",
+        ),
+        "locate_text": make(
+            run_locate_text,
+            defaults={
+                "path": None,
+                "query": None,
+                "match_mode": "contains",
+                "case_sensitive": False,
+                "index": None,
+                "min_confidence": 0.0,
+            },
+            workdir_position="first",
+        ),
+        "click_text": make(
+            run_click_text,
+            defaults={
+                "path": None,
+                "query": None,
+                "match_mode": "contains",
+                "case_sensitive": False,
+                "index": 0,
+                "button": "left",
+                "clicks": 1,
+                "min_confidence": 0.0,
+            },
+            workdir_position="first",
+        ),
     }
 
 
