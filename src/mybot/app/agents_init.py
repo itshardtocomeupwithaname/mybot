@@ -20,16 +20,10 @@ class ProjectFacts:
     structure_notes: list[str]
     verification_guidance: list[str]
     constraints: list[str]
-    project_summary: str = ""
-    frameworks: list[str] | tuple[str, ...] = ()
+    project_overview: str = ""
     commands_raw: str = ""
     architecture_raw: str = ""
-    domain_concepts: list[str] | tuple[str, ...] = ()
-    api_conventions: list[str] | tuple[str, ...] = ()
-    testing_patterns: list[str] | tuple[str, ...] = ()
-    conventions: list[str] | tuple[str, ...] = ()
-    gotchas: list[str] | tuple[str, ...] = ()
-    verification_guidance_llm: list[str] | tuple[str, ...] = ()
+    workflows_raw: str = ""
 
 
 @dataclass(frozen=True)
@@ -46,6 +40,55 @@ class AgentsRefreshResult:
     path: Path
     content: str
     reason: str
+
+
+@dataclass(frozen=True)
+class AgentsUpsertResult:
+    action: str
+    path: Path
+    content: str
+    reason: str
+
+
+def upsert_agents_file(workdir: Path) -> AgentsUpsertResult:
+    return upsert_agents_file_with_analysis(workdir)
+
+
+def upsert_agents_file_with_analysis(
+    workdir: Path,
+    *,
+    settings: Settings | None = None,
+    client: LLMClient | None = None,
+    tool_handlers: dict[str, object] | None = None,
+    tools: list[dict[str, object]] | None = None,
+) -> AgentsUpsertResult:
+    root = Path(workdir).resolve()
+    path = root / "AGENTS.md"
+    if not path.exists():
+        result = initialize_agents_file_with_analysis(
+            root,
+            settings=settings,
+            client=client,
+            tool_handlers=tool_handlers,
+            tools=tools,
+        )
+        return AgentsUpsertResult(action="created", path=result.path, content=result.content, reason=result.reason)
+    if not path.is_file():
+        return AgentsUpsertResult(action="blocked", path=path, content="", reason="not_file")
+
+    current = path.read_text(encoding="utf-8")
+    if not has_auto_agents_markers(current):
+        return AgentsUpsertResult(action="blocked", path=path, content=current, reason="missing_markers")
+
+    result = refresh_agents_file_with_analysis(
+        root,
+        settings=settings,
+        client=client,
+        tool_handlers=tool_handlers,
+        tools=tools,
+    )
+    action = "refreshed" if result.updated else "blocked"
+    return AgentsUpsertResult(action=action, path=result.path, content=result.content, reason=result.reason)
 
 
 def initialize_agents_file(workdir: Path) -> AgentsInitResult:
@@ -119,22 +162,12 @@ def refresh_agents_file_with_analysis(
     refreshed = render_agents_markdown(merge_facts(facts, llm_facts))
     overview_block = _extract_auto_block(refreshed, "overview")
     commands_block = _extract_auto_block(refreshed, "commands")
-    structure_block = _extract_auto_block(refreshed, "structure")
-    domain_block = _extract_auto_block(refreshed, "domain")
-    api_block = _extract_auto_block(refreshed, "api")
-    testing_block = _extract_auto_block(refreshed, "testing")
-    conventions_block = _extract_auto_block(refreshed, "conventions")
-    constraints_block = _extract_auto_block(refreshed, "constraints")
-    verification_block = _extract_auto_block(refreshed, "verification")
+    architecture_block = _extract_auto_block(refreshed, "architecture")
+    workflows_block = _extract_auto_block(refreshed, "workflows")
     updated = _replace_auto_block(current, "overview", overview_block)
     updated = _replace_auto_block(updated, "commands", commands_block)
-    updated = _replace_auto_block(updated, "structure", structure_block)
-    updated = _replace_auto_block(updated, "domain", domain_block)
-    updated = _replace_auto_block(updated, "api", api_block)
-    updated = _replace_auto_block(updated, "testing", testing_block)
-    updated = _replace_auto_block(updated, "conventions", conventions_block)
-    updated = _replace_auto_block(updated, "constraints", constraints_block)
-    updated = _replace_auto_block(updated, "verification", verification_block)
+    updated = _replace_auto_block(updated, "architecture", architecture_block)
+    updated = _replace_auto_block(updated, "workflows", workflows_block)
     path.write_text(updated, encoding="utf-8")
     return AgentsRefreshResult(updated=True, path=path, content=updated, reason="refreshed")
 
@@ -216,16 +249,10 @@ def merge_facts(base: ProjectFacts, llm: LLMAnalysisResult) -> ProjectFacts:
         structure_notes=base.structure_notes,
         verification_guidance=base.verification_guidance,
         constraints=base.constraints,
-        project_summary=llm.project_summary,
-        frameworks=base.primary_stack,
-        commands_raw=llm.commands_raw,
-        architecture_raw=llm.architecture_raw,
-        domain_concepts=llm.domain_concepts,
-        api_conventions=llm.api_conventions,
-        testing_patterns=llm.testing_patterns,
-        conventions=llm.conventions,
-        gotchas=llm.gotchas,
-        verification_guidance_llm=llm.verification_guidance,
+        project_overview=llm.project_overview,
+        commands_raw=llm.commands,
+        architecture_raw=llm.architecture,
+        workflows_raw=llm.workflows,
     )
 
 
@@ -396,30 +423,10 @@ def _dedupe(lines: list[str]) -> list[str]:
 
 
 def render_agents_markdown(facts: ProjectFacts) -> str:
-    overview_lines: list[str] = []
-    if facts.project_summary:
-        overview_lines.append(f"- {facts.project_summary}")
-    overview_lines.append(f"- Project type: {facts.project_type}")
-    if facts.main_directories:
-        joined = ", ".join(f"`{name}/`" for name in facts.main_directories)
-        overview_lines.append(f"- Main directories: {joined}")
-    else:
-        overview_lines.append("- Main directories: no common top-level app directories detected automatically")
-    if facts.frameworks:
-        overview_lines.append(f"- Frameworks: {', '.join(facts.frameworks)}")
-    if facts.primary_stack:
-        overview_lines.append(f"- Primary stack: {', '.join(facts.primary_stack)}")
-    else:
-        overview_lines.append("- Primary stack: add the main languages and frameworks here")
-
+    overview_block = facts.project_overview.strip() or _render_fallback_overview(facts)
     commands_block = facts.commands_raw.strip() or _render_fallback_commands(facts.commands)
     architecture_block = facts.architecture_raw.strip() or _render_fallback_architecture(facts)
-    domain_lines = [f"- {line}" for line in facts.domain_concepts] or ["- No high-confidence domain concepts detected automatically."]
-    api_lines = [f"- {line}" for line in facts.api_conventions] or ["- No high-confidence API conventions detected automatically."]
-    testing_lines = [f"- {line}" for line in facts.testing_patterns] or ["- No high-confidence testing patterns detected automatically."]
-    convention_lines = [f"- {line}" for line in facts.conventions] or ["- No high-confidence project-specific conventions detected automatically."]
-    gotcha_lines = [f"- {line}" for line in _dedupe(list(facts.constraints) + list(facts.gotchas))] or ["- No high-confidence repository constraints detected automatically."]
-    verification_lines = [f"- {line}" for line in (list(facts.verification_guidance_llm) or facts.verification_guidance)] or ["- Add the preferred verification sequence for this repository here."]
+    workflows_block = facts.workflows_raw.strip() or _render_fallback_workflows(facts)
 
     return "\n".join(
         [
@@ -427,7 +434,7 @@ def render_agents_markdown(facts: ProjectFacts) -> str:
             "",
             "## Project Overview",
             "<!-- AUTO:START overview -->",
-            *overview_lines,
+            overview_block,
             "<!-- AUTO:END overview -->",
             "",
             "## Commands",
@@ -436,51 +443,36 @@ def render_agents_markdown(facts: ProjectFacts) -> str:
             "<!-- AUTO:END commands -->",
             "",
             "## Architecture",
-            "<!-- AUTO:START structure -->",
+            "<!-- AUTO:START architecture -->",
             architecture_block,
-            "<!-- AUTO:END structure -->",
+            "<!-- AUTO:END architecture -->",
             "",
-            "## Domain Concepts",
-            "<!-- AUTO:START domain -->",
-            *domain_lines,
-            "<!-- AUTO:END domain -->",
+            "## Workflows",
+            "<!-- AUTO:START workflows -->",
+            workflows_block,
+            "<!-- AUTO:END workflows -->",
             "",
-            "## API Conventions",
-            "<!-- AUTO:START api -->",
-            *api_lines,
-            "<!-- AUTO:END api -->",
-            "",
-            "## Testing",
-            "<!-- AUTO:START testing -->",
-            *testing_lines,
-            "<!-- AUTO:END testing -->",
-            "",
-            "## Conventions",
-            "<!-- AUTO:START conventions -->",
-            *convention_lines,
-            "<!-- AUTO:END conventions -->",
-            "",
-            "## Gotchas",
-            "<!-- AUTO:START constraints -->",
-            *gotcha_lines,
-            "<!-- AUTO:END constraints -->",
-            "",
-            "## Verification Guidance",
-            "<!-- AUTO:START verification -->",
-            *verification_lines,
-            "<!-- AUTO:END verification -->",
-            "",
-            "## Additional Rules",
+            "## Manual Notes",
             "<!-- MANUAL -->",
-            "<!-- Add project-specific rules here that are not covered above -->",
+            "<!-- Add durable human-written project rules here. /init will not overwrite this section. -->",
             "",
         ]
     )
 
 
 def has_auto_agents_markers(text: str) -> bool:
-    required = ("overview", "commands", "structure", "domain", "api", "testing", "conventions", "constraints", "verification")
+    required = ("overview", "commands", "architecture", "workflows")
     return all(f"<!-- AUTO:START {name} -->" in text for name in required)
+
+
+def _render_fallback_overview(facts: ProjectFacts) -> str:
+    lines = [f"- Project type: {facts.project_type}"]
+    if facts.primary_stack:
+        lines.append(f"- Primary stack: {', '.join(facts.primary_stack)}")
+    if facts.main_directories:
+        joined = ", ".join(f"`{name}/`" for name in facts.main_directories)
+        lines.append(f"- Main directories: {joined}")
+    return "\n".join(lines)
 
 
 def _render_fallback_commands(commands: dict[str, str]) -> str:
@@ -496,13 +488,17 @@ def _render_fallback_commands(commands: dict[str, str]) -> str:
         if key in commands:
             lines.append(f"- {labels[key]}: `{commands[key]}`")
     if not lines:
-        lines.append("- No high-confidence commands detected automatically.")
+        lines.append("- Add the repository's install, dev, test, lint, and build commands when they are known.")
     return "\n".join(lines)
 
 
 def _render_fallback_architecture(facts: ProjectFacts) -> str:
-    lines = facts.structure_notes or ["- Add the key repository directories and their responsibilities here."]
+    lines = facts.structure_notes or ["- Add the key repository directories and their responsibilities when they are known."]
     return "\n".join(lines)
+
+
+def _render_fallback_workflows(facts: ProjectFacts) -> str:
+    return "\n".join(_dedupe(facts.verification_guidance + facts.constraints))
 
 
 def _extract_auto_block(text: str, name: str) -> str:

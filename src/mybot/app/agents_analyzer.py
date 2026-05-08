@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from mybot.app.config import Settings
@@ -13,15 +13,10 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class LLMAnalysisResult:
-    project_summary: str = ""
-    commands_raw: str = ""
-    architecture_raw: str = ""
-    domain_concepts: list[str] = field(default_factory=list)
-    api_conventions: list[str] = field(default_factory=list)
-    testing_patterns: list[str] = field(default_factory=list)
-    conventions: list[str] = field(default_factory=list)
-    gotchas: list[str] = field(default_factory=list)
-    verification_guidance: list[str] = field(default_factory=list)
+    project_overview: str = ""
+    commands: str = ""
+    architecture: str = ""
+    workflows: str = ""
 
 
 def analyze_codebase_safe(
@@ -73,49 +68,41 @@ def analyze_codebase(
 
 
 def _analysis_prompt() -> str:
-    return """Analyze this codebase to create a project-specific AGENTS.md file.
+    return """Analyze this repository and create a concise AGENTS.md for future coding-agent sessions.
 
 Use tools proactively:
 - Use glob to discover the repo structure, config files, and source files.
-- Use read_file on README.md, package.json, pyproject.toml, requirements.txt, Makefile, docker-compose files, and all likely entry points you discover.
-- Use grep to identify frameworks, API patterns, auth patterns, test patterns, response conventions, and naming patterns.
+- Use read_file on README.md, CONTRIBUTING.md, package.json, pyproject.toml, requirements.txt, Makefile, docker-compose files, existing AGENTS.md/CLAUDE.md, .cursorrules, .windsurfrules, and likely entry points you discover.
+- Use grep to identify frameworks, entry points, test patterns, response conventions, naming patterns, generated files, and operational gotchas.
 - Use bash only when it helps confirm real commands or structure.
 
-Focus on facts future agent sessions actually need:
-- what the project is and any key technical decisions
-- what commands should be run for each subsystem
-- how the architecture is organized at the file/module level
-- what domain concepts are important but not obvious from filenames
-- what API conventions, testing patterns, gotchas, and verification steps matter
+Target under 200 lines; prefer 40-100 lines when possible.
+
+Only include durable, project-specific facts that would change how an agent works:
+- build, test, lint, typecheck, dev, and eval commands, including where they must be run
+- architecture and repository structure that are not obvious from filenames alone
+- important entry points for common change types
+- coding conventions visible in the repository
+- common workflows and focused verification steps
+- setup quirks, operational gotchas, generated files, and paths that need special care
+- references to existing instruction sources when they matter
+
+Do not include generic advice like "write clean code" or "run tests" unless tied to this repo's actual commands.
+Do not include low-confidence guesses. If a critical setup detail cannot be inferred from files, omit it.
 
 Return your final answer in this EXACT structure. Keep each item concise and factual.
 
-## PROJECT_SUMMARY
-<2-3 sentences>
+## PROJECT_OVERVIEW
+<bullets or short paragraphs>
 
 ## COMMANDS
-<grouped by subsystem, keep markdown formatting>
+<bullets grouped by purpose, include working directories when relevant>
 
 ## ARCHITECTURE
-<grouped by subsystem or directory, describe key files and architectural decisions>
+<bullets grouped by directory or subsystem, include entry points for common changes>
 
-## DOMAIN_CONCEPTS
-<one bullet per line>
-
-## API_CONVENTIONS
-<one bullet per line>
-
-## TESTING_PATTERNS
-<one bullet per line>
-
-## CONVENTIONS
-<one bullet per line>
-
-## GOTCHAS
-<one bullet per line>
-
-## VERIFICATION_GUIDANCE
-<one bullet per line>
+## WORKFLOWS
+<bullets covering conventions, verification, gotchas, and paths needing special care>
 
 Only include information you can support from files you inspected. Do not guess."""
 
@@ -126,15 +113,10 @@ def parse_analysis_response(text: str) -> LLMAnalysisResult:
 
     sections = _split_sections(text)
     return LLMAnalysisResult(
-        project_summary=_single_line(sections.get("PROJECT_SUMMARY", [])),
-        commands_raw=_raw_block(sections.get("COMMANDS", [])),
-        architecture_raw=_raw_block(sections.get("ARCHITECTURE", [])),
-        domain_concepts=_bullet_list(sections.get("DOMAIN_CONCEPTS", [])),
-        api_conventions=_bullet_list(sections.get("API_CONVENTIONS", [])),
-        testing_patterns=_bullet_list(sections.get("TESTING_PATTERNS", [])),
-        conventions=_bullet_list(sections.get("CONVENTIONS", [])),
-        gotchas=_bullet_list(sections.get("GOTCHAS", [])),
-        verification_guidance=_bullet_list(sections.get("VERIFICATION_GUIDANCE", [])),
+        project_overview=_raw_block(sections.get("PROJECT_OVERVIEW", [])),
+        commands=_raw_block(sections.get("COMMANDS", [])),
+        architecture=_raw_block(sections.get("ARCHITECTURE", [])),
+        workflows=_raw_block(sections.get("WORKFLOWS", [])),
     )
 
 
@@ -153,54 +135,12 @@ def _split_sections(text: str) -> dict[str, list[str]]:
     return sections
 
 
-def _single_line(lines: list[str]) -> str:
-    for line in lines:
-        stripped = line.strip()
-        if stripped:
-            return stripped
-    return ""
-
-
-def _bullet_list(lines: list[str]) -> list[str]:
-    items: list[str] = []
-    for line in lines:
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped.startswith("- "):
-            stripped = stripped[2:].strip()
-        if stripped:
-            items.append(stripped)
-    return _dedupe(items)
-
-
 def _raw_block(lines: list[str]) -> str:
     while lines and not lines[0].strip():
         lines = lines[1:]
     while lines and not lines[-1].strip():
         lines = lines[:-1]
     return "\n".join(lines)
-
-
-def _directory_map(lines: list[str]) -> dict[str, str]:
-    mapping: dict[str, str] = {}
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("- "):
-            stripped = stripped[2:].strip()
-        if not stripped:
-            continue
-        if " -- " in stripped:
-            key, value = stripped.split(" -- ", 1)
-        elif ":" in stripped:
-            key, value = stripped.split(":", 1)
-        else:
-            continue
-        key = key.strip().rstrip("/")
-        value = value.strip()
-        if key and value:
-            mapping[key] = value
-    return mapping
 
 
 def _dedupe(values: list[str]) -> list[str]:

@@ -11,6 +11,7 @@ from mybot.app.agents_init import (
     refresh_agents_file,
     refresh_agents_file_with_analysis,
     scan_project_facts,
+    upsert_agents_file,
 )
 
 
@@ -34,8 +35,7 @@ def test_initialize_agents_file_creates_minimal_project_specific_file(tmp_path: 
     assert "`src/`" in text
     assert "`tests/`" in text
     assert "## Architecture" in text
-    assert "## Verification Guidance" in text
-    assert "## Gotchas" in text
+    assert "## Workflows" in text
     assert "`npm test`" in text
     assert "`npm build`" in text
     assert "`npm dev`" in text
@@ -108,8 +108,7 @@ def test_refresh_agents_file_updates_only_auto_sections(tmp_path: Path):
     assert result.updated is True
     text = init_result.path.read_text(encoding="utf-8")
     assert "`pnpm install`" in text
-    assert "## Verification Guidance" in text
-    assert "- Do not edit generated code." not in text
+    assert "## Workflows" in text
 
 
 def test_refresh_agents_file_updates_new_auto_sections(tmp_path: Path):
@@ -127,20 +126,10 @@ def test_refresh_agents_file_updates_new_auto_sections(tmp_path: Path):
         "## Commands\n"
         "<!-- AUTO:START commands -->\nold\n<!-- AUTO:END commands -->\n\n"
         "## Architecture\n"
-        "<!-- AUTO:START structure -->\nold\n<!-- AUTO:END structure -->\n\n"
-        "## Domain Concepts\n"
-        "<!-- AUTO:START domain -->\nold\n<!-- AUTO:END domain -->\n\n"
-        "## API Conventions\n"
-        "<!-- AUTO:START api -->\nold\n<!-- AUTO:END api -->\n\n"
-        "## Testing\n"
-        "<!-- AUTO:START testing -->\nold\n<!-- AUTO:END testing -->\n\n"
-        "## Conventions\n"
-        "<!-- AUTO:START conventions -->\nold\n<!-- AUTO:END conventions -->\n\n"
-        "## Gotchas\n"
-        "<!-- AUTO:START constraints -->\nold\n<!-- AUTO:END constraints -->\n\n"
-        "## Verification Guidance\n"
-        "<!-- AUTO:START verification -->\nold\n<!-- AUTO:END verification -->\n\n"
-        "## Additional Rules\n"
+        "<!-- AUTO:START architecture -->\nold\n<!-- AUTO:END architecture -->\n\n"
+        "## Workflows\n"
+        "<!-- AUTO:START workflows -->\nold\n<!-- AUTO:END workflows -->\n\n"
+        "## Manual Notes\n"
         "<!-- MANUAL -->\n- keep me\n",
         encoding="utf-8",
     )
@@ -175,26 +164,50 @@ def test_refresh_agents_file_requires_auto_markers(tmp_path: Path):
     assert result.reason == "missing_markers"
 
 
+def test_upsert_agents_file_creates_or_refreshes(tmp_path: Path):
+    workdir = tmp_path / "workspace"
+    workdir.mkdir()
+    (workdir / "package.json").write_text(
+        json.dumps({"scripts": {"test": "vitest", "lint": "eslint ."}}),
+        encoding="utf-8",
+    )
+
+    created = upsert_agents_file(workdir)
+    refreshed = upsert_agents_file(workdir)
+
+    assert created.action == "created"
+    assert refreshed.action == "refreshed"
+    assert "`npm test`" in refreshed.content
+
+
+def test_upsert_agents_file_blocks_unmarked_existing_file(tmp_path: Path):
+    workdir = tmp_path / "workspace"
+    workdir.mkdir()
+    path = workdir / "AGENTS.md"
+    path.write_text("manual only", encoding="utf-8")
+
+    result = upsert_agents_file(workdir)
+
+    assert result.action == "blocked"
+    assert result.reason == "missing_markers"
+    assert path.read_text(encoding="utf-8") == "manual only"
+
+
 def test_merge_facts_prefers_llm_result():
     base = scan_project_facts(Path("."))
     llm = LLMAnalysisResult(
-        project_summary="Analyzed summary",
-        commands_raw="### Backend\n```bash\npytest -q\n```",
-        architecture_raw="### Backend\n- **main.py** - app entry point",
-        domain_concepts=["Orders have multiple states."],
-        api_conventions=["Responses use an envelope."],
-        testing_patterns=["Use pytest fixtures."],
-        conventions=["Keep changes small."],
-        gotchas=["Do not edit generated files."],
-        verification_guidance=["Run `pytest -q` after backend changes."],
+        project_overview="- Analyzed summary",
+        commands="### Backend\n```bash\npytest -q\n```",
+        architecture="### Backend\n- **main.py** - app entry point",
+        workflows="- Run `pytest -q` after backend changes.",
     )
 
     merged = merge_facts(base, llm)
 
-    assert merged.project_summary == "Analyzed summary"
+    assert merged.project_overview == "- Analyzed summary"
     assert merged.commands_raw.startswith("### Backend")
     assert merged.architecture_raw.startswith("### Backend")
-    assert merged.api_conventions == ["Responses use an envelope."]
+    assert merged.workflows_raw.startswith("- Run")
 
 
 def test_initialize_agents_file_with_analysis_uses_llm_result(tmp_path: Path, monkeypatch):
@@ -207,15 +220,10 @@ def test_initialize_agents_file_with_analysis_uses_llm_result(tmp_path: Path, mo
         agents_init,
         "analyze_codebase_safe",
         lambda **kwargs: LLMAnalysisResult(
-            project_summary="Analyzed summary",
-            commands_raw="### Backend\n```bash\npytest\n```\n\n### Frontend\n```bash\npnpm build\n```",
-            architecture_raw="### Backend (`backend/`)\n- **main.py** - backend API service\n\n### Frontend (`frontend/`)\n- **App.vue** - frontend shell",
-            domain_concepts=["Orders have a lifecycle."],
-            api_conventions=["Responses use an envelope."],
-            testing_patterns=["Use pytest fixtures."],
-            conventions=["Keep frontend and backend changes scoped."],
-            gotchas=["Do not edit generated files."],
-            verification_guidance=["Run `pytest` for backend changes."],
+            project_overview="- Analyzed summary",
+            commands="### Backend\n```bash\npytest\n```\n\n### Frontend\n```bash\npnpm build\n```",
+            architecture="### Backend (`backend/`)\n- **main.py** - backend API service\n\n### Frontend (`frontend/`)\n- **App.vue** - frontend shell",
+            workflows="- Keep frontend and backend changes scoped.\n- Run `pytest` for backend changes.",
         ),
     )
 
@@ -226,9 +234,6 @@ def test_initialize_agents_file_with_analysis_uses_llm_result(tmp_path: Path, mo
     assert "Analyzed summary" in text
     assert "## Commands" in text
     assert "## Architecture" in text
-    assert "Orders have a lifecycle." in text
-    assert "Responses use an envelope." in text
-    assert "Use pytest fixtures." in text
     assert "Keep frontend and backend changes scoped." in text
 
 
@@ -239,14 +244,9 @@ def test_refresh_agents_file_with_analysis_updates_llm_sections(tmp_path: Path, 
         "# AGENTS.md\n\n"
         "## Project Overview\n<!-- AUTO:START overview -->\nold\n<!-- AUTO:END overview -->\n\n"
         "## Commands\n<!-- AUTO:START commands -->\nold\n<!-- AUTO:END commands -->\n\n"
-        "## Architecture\n<!-- AUTO:START structure -->\nold\n<!-- AUTO:END structure -->\n\n"
-        "## Domain Concepts\n<!-- AUTO:START domain -->\nold\n<!-- AUTO:END domain -->\n\n"
-        "## API Conventions\n<!-- AUTO:START api -->\nold\n<!-- AUTO:END api -->\n\n"
-        "## Testing\n<!-- AUTO:START testing -->\nold\n<!-- AUTO:END testing -->\n\n"
-        "## Conventions\n<!-- AUTO:START conventions -->\nold\n<!-- AUTO:END conventions -->\n\n"
-        "## Gotchas\n<!-- AUTO:START constraints -->\nold\n<!-- AUTO:END constraints -->\n\n"
-        "## Verification Guidance\n<!-- AUTO:START verification -->\nold\n<!-- AUTO:END verification -->\n\n"
-        "## Additional Rules\n<!-- MANUAL -->\n- keep me\n",
+        "## Architecture\n<!-- AUTO:START architecture -->\nold\n<!-- AUTO:END architecture -->\n\n"
+        "## Workflows\n<!-- AUTO:START workflows -->\nold\n<!-- AUTO:END workflows -->\n\n"
+        "## Manual Notes\n<!-- MANUAL -->\n- keep me\n",
         encoding="utf-8",
     )
 
@@ -254,15 +254,10 @@ def test_refresh_agents_file_with_analysis_updates_llm_sections(tmp_path: Path, 
         agents_init,
         "analyze_codebase_safe",
         lambda **kwargs: LLMAnalysisResult(
-            project_summary="Analyzed summary",
-            commands_raw="### Backend\n```bash\npytest\n```",
-            architecture_raw="### Backend (`backend/`)\n- **main.py** - backend API service",
-            domain_concepts=["Orders have a lifecycle."],
-            api_conventions=["Responses use an envelope."],
-            testing_patterns=["Use pytest fixtures."],
-            conventions=["Keep changes small."],
-            gotchas=["Do not edit generated files."],
-            verification_guidance=["Run `pytest` after backend changes."],
+            project_overview="- Analyzed summary",
+            commands="### Backend\n```bash\npytest\n```",
+            architecture="### Backend (`backend/`)\n- **main.py** - backend API service",
+            workflows="- Keep changes small.\n- Run `pytest` after backend changes.",
         ),
     )
 

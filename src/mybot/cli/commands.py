@@ -20,7 +20,7 @@ from rich.text import Text
 from mybot.cli._console import console
 
 from mybot.runtime.agent import agent_loop, _history_path_for_session, _prepare_request_context
-from mybot.app.agents_init import initialize_agents_file_with_analysis, refresh_agents_file_with_analysis
+from mybot.app.agents_init import upsert_agents_file_with_analysis
 from mybot.app.config import (
     credentials_configured,
     ensure_config_file,
@@ -99,43 +99,25 @@ def _handle_slash_status(query: str, settings, session: Session) -> bool:
     return True
 
 
-def _handle_slash_init_agents(query: str, settings, *, client=None, tool_handlers=None, tools=None) -> bool:
-    if query.strip().lower() != "/init-agents":
+def _handle_slash_init(query: str, settings, *, client=None, tool_handlers=None, tools=None) -> bool:
+    if query.strip().lower() != "/init":
         return False
     console.print("[dim]正在分析项目结构...[/]")
-    result = initialize_agents_file_with_analysis(
+    result = upsert_agents_file_with_analysis(
         settings.workdir,
         settings=settings,
         client=client,
         tool_handlers=tool_handlers,
         tools=tools,
     )
-    if result.created:
+    if result.action == "created":
         console.print(f"[green]已创建 AGENTS.md[/]\n[dim]{result.path}[/]\n")
-    else:
-        console.print(f"[yellow]AGENTS.md 已存在[/]\n[dim]{result.path}[/]\n")
-    return True
-
-
-def _handle_slash_refresh_agents(query: str, settings, *, client=None, tool_handlers=None, tools=None) -> bool:
-    if query.strip().lower() != "/refresh-agents":
-        return False
-    console.print("[dim]正在刷新项目分析...[/]")
-    result = refresh_agents_file_with_analysis(
-        settings.workdir,
-        settings=settings,
-        client=client,
-        tool_handlers=tool_handlers,
-        tools=tools,
-    )
-    if result.updated:
+    elif result.action == "refreshed":
         console.print(f"[green]已刷新 AGENTS.md[/]\n[dim]{result.path}[/]\n")
-    elif result.reason == "missing":
-        console.print("[yellow]当前工作区还没有 AGENTS.md，请先执行 /init-agents[/]\n")
     elif result.reason == "missing_markers":
         console.print("[yellow]现有 AGENTS.md 缺少 AUTO 区块标记，无法安全刷新。[/]\n")
     else:
-        console.print(f"[yellow]无法刷新 AGENTS.md[/]\n[dim]{result.path}[/]\n")
+        console.print(f"[yellow]无法初始化 AGENTS.md[/]\n[dim]{result.path}[/]\n")
     return True
 
 
@@ -291,7 +273,7 @@ def _run_repl(cfg_path: Path) -> None:
     cmd_table.add_column("Commands", style="bold")
     cmd_table.add_row("Session", "/session  /new")
     cmd_table.add_row("Modes", "Tab  /plan  /build  /clear-plan")
-    cmd_table.add_row("Tools", "/compact  /mcp  /init-agents  /refresh-agents")
+    cmd_table.add_row("Tools", "/compact  /mcp  /init")
     cmd_table.add_row("Exit", "q  exit  bye  Ctrl+C")
 
     banner_text = Text(MYBOT_ASCII_BANNER, style="bold bright_cyan")
@@ -340,10 +322,7 @@ def _run_repl(cfg_path: Path) -> None:
             if _handle_slash_status(query, settings, session):
                 continue
 
-            if _handle_slash_init_agents(query, settings, client=client, tool_handlers=handlers, tools=tools):
-                continue
-
-            if _handle_slash_refresh_agents(query, settings, client=client, tool_handlers=handlers, tools=tools):
+            if _handle_slash_init(query, settings, client=client, tool_handlers=handlers, tools=tools):
                 continue
 
             if _handle_slash_plan(query, session=session, settings=settings, client=client):

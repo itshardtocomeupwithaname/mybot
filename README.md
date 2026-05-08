@@ -171,7 +171,7 @@ mybot -c ./cfg.json
 python -m mybot.cli
 ```
 
-项目级规则文件 `AGENTS.md` 不会在首次启动时自动生成；如果当前工作区还没有它，可在 REPL 中显式执行 `/init-agents` 创建一份更接近主流 coding agent 风格的项目说明文档。该命令会用一个带工具的子 agent 主动读取关键文件并分析代码库，生成 `Project Overview`、`Commands`、`Architecture`、`Domain Concepts`、`API Conventions`、`Testing`、`Gotchas` 和 `Verification Guidance` 等区块，因此通常会比纯模板生成慢一些，但产物会更贴近项目实际情况。后续如果项目结构或命令发生变化，可用 `/refresh-agents` 只刷新自动维护区块，不覆盖手写规则。
+项目级规则文件 `AGENTS.md` 不会在首次启动时自动生成；如果当前工作区还没有它，可在 REPL 中显式执行 `/init` 创建一份更接近 Claude Code / OpenCode 风格的项目规则文件。该命令会用一个带工具的子 agent 主动读取关键文件并分析代码库，生成 `Project Overview`、`Commands`、`Architecture` 和 `Workflows` 等自动维护区块，因此通常会比纯模板生成慢一些，但产物会更贴近项目实际情况。后续如果项目结构或命令发生变化，可再次执行 `/init` 刷新自动区块；`Manual Notes` 区块不会被覆盖。
 
 如果你偏好 Conda，也可以这样安装：
 

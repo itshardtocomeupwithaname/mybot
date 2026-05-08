@@ -47,8 +47,9 @@ def test_extract_remote_slash_command_normalizes_mobile_text():
     assert extract_remote_slash_command("/status\r\n") == "/status"
     assert extract_remote_slash_command("/status extra") == "/status"
     assert extract_remote_slash_command("/HELP") == "/help"
-    assert extract_remote_slash_command("/init-agents") == "/init-agents"
-    assert extract_remote_slash_command("/refresh-agents") == "/refresh-agents"
+    assert extract_remote_slash_command("/init") == "/init"
+    assert extract_remote_slash_command("/init-agents") is None
+    assert extract_remote_slash_command("/refresh-agents") is None
     assert extract_remote_slash_command("帮我解释 /status") is None
     assert extract_remote_slash_command("status") is None
     assert extract_remote_slash_command("/unknown") is None
@@ -195,7 +196,7 @@ def test_router_remote_help_status_and_mcp_commands_do_not_run_agent(settings, t
     assert manager.get_or_create("qq:private:user-1").messages == []
 
 
-def test_router_remote_init_agents_creates_project_file(settings, tmp_state_dir):
+def test_router_remote_init_creates_project_file(settings, tmp_state_dir):
     manager = SessionManager(tmp_state_dir)
     router = MessageRouter(
         settings=settings,
@@ -207,13 +208,13 @@ def test_router_remote_init_agents_creates_project_file(settings, tmp_state_dir)
         run_agent=lambda *args, **kwargs: None,
     )
 
-    reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/init-agents"))
+    reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/init"))
 
     assert "已创建 AGENTS.md" in (reply.text or "")
     assert (settings.workdir / "AGENTS.md").is_file()
 
 
-def test_router_remote_refresh_agents_updates_project_file(settings, tmp_state_dir):
+def test_router_remote_init_updates_project_file(settings, tmp_state_dir):
     manager = SessionManager(tmp_state_dir)
     router = MessageRouter(
         settings=settings,
@@ -224,14 +225,14 @@ def test_router_remote_refresh_agents_updates_project_file(settings, tmp_state_d
         allowed_users={"user-1"},
         run_agent=lambda *args, **kwargs: None,
     )
-    router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/init-agents"))
+    router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/init"))
 
-    reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/refresh-agents"))
+    reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/init"))
 
     assert "已刷新 AGENTS.md" in (reply.text or "")
 
 
-def test_router_remote_refresh_agents_requires_existing_file(settings, tmp_state_dir):
+def test_router_remote_init_blocks_unmarked_existing_file(settings, tmp_state_dir):
     manager = SessionManager(tmp_state_dir)
     router = MessageRouter(
         settings=settings,
@@ -243,9 +244,11 @@ def test_router_remote_refresh_agents_requires_existing_file(settings, tmp_state
         run_agent=lambda *args, **kwargs: None,
     )
 
-    reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/refresh-agents"))
+    (settings.workdir / "AGENTS.md").write_text("manual only", encoding="utf-8")
 
-    assert "请先执行 /init-agents" in (reply.text or "")
+    reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/init"))
+
+    assert "缺少 AUTO 区块标记" in (reply.text or "")
 
 
 def test_router_handle_message_keeps_immediate_command_fallback(settings, tmp_state_dir):

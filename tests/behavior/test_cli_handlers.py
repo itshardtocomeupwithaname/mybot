@@ -77,21 +77,21 @@ def test_handle_slash_help_and_status(settings):
     assert commands._handle_slash_status("/status", settings, session) is True
 
 
-def test_handle_slash_init_agents_creates_file(settings):
-    handled = commands._handle_slash_init_agents("/init-agents", settings, client=None, tool_handlers={}, tools=[])
+def test_handle_slash_init_creates_file(settings):
+    handled = commands._handle_slash_init("/init", settings, client=None, tool_handlers={}, tools=[])
 
     assert handled is True
     assert (settings.workdir / "AGENTS.md").is_file()
 
 
-def test_handle_slash_refresh_agents_updates_existing_file(settings):
-    commands._handle_slash_init_agents("/init-agents", settings, client=None, tool_handlers={}, tools=[])
-    handled = commands._handle_slash_refresh_agents("/refresh-agents", settings, client=None, tool_handlers={}, tools=[])
+def test_handle_slash_init_updates_existing_file(settings):
+    commands._handle_slash_init("/init", settings, client=None, tool_handlers={}, tools=[])
+    handled = commands._handle_slash_init("/init", settings, client=None, tool_handlers={}, tools=[])
 
     assert handled is True
 
 
-def test_handle_slash_refresh_agents_without_file_returns_true(settings):
-    handled = commands._handle_slash_refresh_agents("/refresh-agents", settings, client=None, tool_handlers={}, tools=[])
+def test_handle_slash_init_ignores_old_commands(settings):
+    handled = commands._handle_slash_init("/init-agents", settings, client=None, tool_handlers={}, tools=[])
 
-    assert handled is True
+    assert handled is False

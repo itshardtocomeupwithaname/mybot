@@ -8,5 +8,15 @@ Public API:
 """
 
 from mybot.cli._console import console  # noqa: F401
-from mybot.cli.commands import app, main  # noqa: F401
-from mybot.cli.config_wizard import run_interactive_config  # noqa: F401
+
+
+def __getattr__(name: str):
+    if name in {"app", "main"}:
+        from mybot.cli.commands import app, main
+
+        return {"app": app, "main": main}[name]
+    if name == "run_interactive_config":
+        from mybot.cli.config_wizard import run_interactive_config
+
+        return run_interactive_config
+    raise AttributeError(name)
