@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+import subprocess
 
 # Re-export for backward compatibility: ``from mybot.config import system_prompt``
 from mybot.app.prompt import system_prompt  # noqa: F401
 
 CONFIG_FILENAME = "config.json"
 STATE_DIR_NAME = ".mybot"
-DEFAULT_WORKDIR_BASENAME = "workspace"
+PROJECTS_DIRNAME = "projects"
+USER_PROFILE_FILENAME = "USER.md"
 LOG_DIRNAME = "log"
 
 log = logging.getLogger(__name__)
@@ -25,9 +28,51 @@ def state_dir() -> Path:
 
 
 def default_workdir() -> Path:
-    """默认 agent 沙箱根目录：~/.mybot/workspace。"""
-    # 获取当前用户的home目录，并拼接上.STATE_DIR_NAME（即".mybot"），再拼接上DEFAULT_WORKDIR_BASENAME（即"workspace"），返回其绝对路径
-    return (state_dir() / DEFAULT_WORKDIR_BASENAME).resolve()
+    """默认 agent 工作区：启动时当前目录。"""
+    return Path.cwd().resolve()
+
+
+def user_profile_path() -> Path:
+    """全局用户画像文件：~/.mybot/USER.md。"""
+    return (state_dir() / USER_PROFILE_FILENAME).resolve()
+
+
+def project_state_root() -> Path:
+    """项目状态根目录：~/.mybot/projects。"""
+    return (state_dir() / PROJECTS_DIRNAME).resolve()
+
+
+def _stable_project_key(workdir: Path) -> str:
+    resolved = Path(workdir).resolve()
+    repo_root = _git_repo_root(resolved)
+    key_source = repo_root if repo_root is not None else resolved
+    base = key_source.name or "workspace"
+    digest = hashlib.sha1(str(key_source).encode("utf-8")).hexdigest()[:8]
+    return f"{base}-{digest}"
+
+
+def default_project_state_dir(workdir: Path) -> Path:
+    """默认项目状态目录：~/.mybot/projects/<project-id>。"""
+    return (project_state_root() / _stable_project_key(workdir)).resolve()
+
+
+def _git_repo_root(path: Path) -> Path | None:
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=str(path),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if completed.returncode != 0:
+        return None
+    root = completed.stdout.strip()
+    if not root:
+        return None
+    return Path(root).resolve()
 
 
 def resolve_config_path() -> Path:
@@ -45,7 +90,8 @@ def default_config_data() -> dict:
         model_id: 必填，模型ID
         api_key: 必填，对应 provider 的 API 密钥
         base_url: 可选，自定义API基址URL（如有代理时使用）
-        workdir: 可选，agent 沙箱根目录（空字符串则默认 ~/.mybot/workspace）
+        workdir: 可选，agent 工作区（空字符串则默认当前目录）
+        state_dir: 可选，agent 项目状态目录（空字符串则默认 ~/.mybot/projects/<project-id>）
         token_threshold: 可选，官方 count_tokens 的 input_tokens 超此值时自动 compact（默认 5000）
         keep_recent: 可选，保留最近N条tool_result正文，较旧的替换为占位符
         min_replace_len: 可选，仅替换tool_result正文中超过该长度的字符串
@@ -55,13 +101,14 @@ def default_config_data() -> dict:
         consolidate_min_tail_messages: 自适应整合时 tail 条数 k 的下限（减半不低于此）
         consolidate_max_rounds: 超阈整合最大步数（含仅减半不调 API），防死循环
         log_level: 可选，日志级别（默认 INFO）
-        log_file: 可选，日志文件路径；空字符串则 workdir/log/YYYY-MM-DD.log；JSON null 表示不写文件
+        log_file: 可选，日志文件路径；空字符串则 state_dir/log/YYYY-MM-DD.log；JSON null 表示不写文件
     """
     return {
         "model_id": "",
         "api_key": "",
         "base_url": None,
         "workdir": "",
+        "state_dir": "",
         "token_threshold": 400000,
         "keep_recent": 3,
         "min_replace_len": 100,
@@ -181,6 +228,7 @@ def save_config_dict(path: Path, data: dict) -> None:
 @dataclass(frozen=True)
 class Settings:
     workdir: Path
+    state_dir: Path
     model_id: str
     api_key: str
     base_url: str | None
@@ -236,7 +284,7 @@ def load_settings(config_path: Path | None = None) -> Settings:
     else:
         base_url = str(base_url_raw).strip()
 
-    # 处理 workdir，空则 ~/.mybot/workspace
+    # 处理 workdir，空则当前目录
     workdir_raw = data.get("workdir")
     if workdir_raw is None or (isinstance(workdir_raw, str) and not str(workdir_raw).strip()):
         workdir = default_workdir()
@@ -246,6 +294,12 @@ def load_settings(config_path: Path | None = None) -> Settings:
         # resolve() 将路径解析为绝对路径
         # 使用 expanduser() 是为了支持像 "~/myfolder" 这样的路径写法，它会自动把 ~ 展开为当前用户的主目录
         workdir = Path(str(workdir_raw).strip()).expanduser().resolve()
+
+    state_dir_raw = data.get("state_dir")
+    if state_dir_raw is None or (isinstance(state_dir_raw, str) and not str(state_dir_raw).strip()):
+        project_state_dir = default_project_state_dir(workdir)
+    else:
+        project_state_dir = Path(str(state_dir_raw).strip()).expanduser().resolve()
 
     # 读取各项整型配置
     token_threshold = int(data["token_threshold"])
@@ -269,14 +323,14 @@ def load_settings(config_path: Path | None = None) -> Settings:
     else:
         log_level = str(log_level_raw).strip()
 
-    # 日志文件：null → 仅控制台；"" → workdir/log/YYYY-MM-DD.log；其它为自定义路径
+    # 日志文件：null → 仅控制台；"" → state_dir/log/YYYY-MM-DD.log；其它为自定义路径
     log_file_raw = data.get("log_file")
     if log_file_raw is None:
         # 如果 log_file_raw 为空，则 log_file_path 为 None
         log_file_path: Path | None = None
     elif isinstance(log_file_raw, str) and not log_file_raw.strip():
-        # 如果 log_file_raw 为空字符串，则 log_file_path 为 workdir/log/YYYY-MM-DD.log
-        log_file_path = (workdir / LOG_DIRNAME / f"{date.today().isoformat()}.log").resolve()
+        # 如果 log_file_raw 为空字符串，则 log_file_path 为 state_dir/log/YYYY-MM-DD.log
+        log_file_path = (project_state_dir / LOG_DIRNAME / f"{date.today().isoformat()}.log").resolve()
     else:
         # 如果 log_file_raw 为自定义路径，则 log_file_path 为自定义路径
         log_file_path = Path(str(log_file_raw).strip()).expanduser().resolve()
@@ -308,6 +362,7 @@ def load_settings(config_path: Path | None = None) -> Settings:
     # 返回 Settings 对象
     return Settings(
         workdir=workdir,
+        state_dir=project_state_dir,
         model_id=model_id,
         api_key=api_key,
         base_url=base_url,
@@ -331,4 +386,3 @@ def load_settings(config_path: Path | None = None) -> Settings:
         server=server,
         transports=transports,
     )
-

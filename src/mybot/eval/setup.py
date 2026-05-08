@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 
 from mybot.eval.models import EvalTask
+from mybot.app.config import state_dir
 from mybot.app.skills_loader import sync_bundled_into_workspace
 from mybot.app.steering_sync import sync_steering_templates
 from mybot.tools.paths import safe_path
@@ -16,7 +17,7 @@ def prepare_task_workspace(task: EvalTask, run_root: Path) -> Path:
         shutil.rmtree(workspace_path)
     workspace_path.mkdir(parents=True, exist_ok=True)
     copy_seed_if_needed(task, workspace_path)
-    sync_steering_templates(workspace_path)
+    sync_steering_templates(workspace_path, state_dir())
     sync_bundled_into_workspace(workspace_path)
     return workspace_path
 

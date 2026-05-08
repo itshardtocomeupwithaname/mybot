@@ -6,8 +6,8 @@ from mybot.sessions import Session, SessionInfo, SessionManager
 from tests.helpers import FakeLLMClient
 
 
-def test_handle_slash_session_new_returns_new_session(tmp_workdir):
-    manager = SessionManager(tmp_workdir)
+def test_handle_slash_session_new_returns_new_session(tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
     session = Session.empty("current")
 
     new_session, history = session_handlers._handle_slash_new("/new", manager, session)
@@ -17,8 +17,8 @@ def test_handle_slash_session_new_returns_new_session(tmp_workdir):
     assert manager.path_for_key("current").exists()
 
 
-def test_handle_slash_session_digit_uses_picker(monkeypatch, tmp_workdir):
-    manager = SessionManager(tmp_workdir)
+def test_handle_slash_session_digit_uses_picker(monkeypatch, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
     session = Session.empty("current")
     target = Session.empty("picked")
     monkeypatch.setattr(session_handlers, "_apply_session_pick", lambda manager, session, n: (target, target.messages))
@@ -61,8 +61,8 @@ def test_handle_slash_mcp_with_no_manager_returns_true():
     assert commands._handle_slash_mcp("/mcp", None) is True
 
 
-def test_handle_slash_session_new_is_no_longer_supported(tmp_workdir):
-    manager = SessionManager(tmp_workdir)
+def test_handle_slash_session_new_is_no_longer_supported(tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
     session = Session.empty("current")
 
     result = session_handlers._handle_slash_session("/session new", manager, session)
@@ -75,3 +75,23 @@ def test_handle_slash_help_and_status(settings):
 
     assert commands._handle_slash_help("/help") is True
     assert commands._handle_slash_status("/status", settings, session) is True
+
+
+def test_handle_slash_init_agents_creates_file(settings):
+    handled = commands._handle_slash_init_agents("/init-agents", settings, client=None, tool_handlers={}, tools=[])
+
+    assert handled is True
+    assert (settings.workdir / "AGENTS.md").is_file()
+
+
+def test_handle_slash_refresh_agents_updates_existing_file(settings):
+    commands._handle_slash_init_agents("/init-agents", settings, client=None, tool_handlers={}, tools=[])
+    handled = commands._handle_slash_refresh_agents("/refresh-agents", settings, client=None, tool_handlers={}, tools=[])
+
+    assert handled is True
+
+
+def test_handle_slash_refresh_agents_without_file_returns_true(settings):
+    handled = commands._handle_slash_refresh_agents("/refresh-agents", settings, client=None, tool_handlers={}, tools=[])
+
+    assert handled is True

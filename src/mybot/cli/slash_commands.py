@@ -12,6 +12,8 @@ def format_slash_help(*, mode: str) -> str:
         "/help       显示帮助",
         "/status     查看当前状态",
         "/new        开启新会话",
+        "/init-agents 初始化项目 AGENTS.md",
+        "/refresh-agents 刷新 AGENTS.md 自动区块",
         "/plan       生成当前任务计划",
         "/build      切回 build 模式，并执行已生成计划",
         "/clear-plan 清空当前计划",

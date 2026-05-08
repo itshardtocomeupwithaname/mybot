@@ -213,4 +213,7 @@ class MessageRouter:
             session_manager=self._session_manager,
             mcp_server_info=self._mcp_server_info,
             mcp_tools=self._mcp_tools,
+            client=self._client,
+            tool_handlers=self._tool_handlers,
+            tools=self._tools,
         )

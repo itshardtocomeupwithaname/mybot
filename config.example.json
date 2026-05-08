@@ -4,6 +4,7 @@
   "api_key": "",
   "base_url": null,
   "workdir": "",
+  "state_dir": "",
   "token_threshold": 400000,
   "keep_recent": 3,
   "min_replace_len": 100,

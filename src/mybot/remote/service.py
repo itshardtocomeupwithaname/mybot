@@ -4,7 +4,7 @@ from dataclasses import replace
 import logging
 from pathlib import Path
 
-from mybot.app.config import ensure_config_file, load_settings
+from mybot.app.config import ensure_config_file, load_settings, state_dir
 from mybot.llm.client import create_llm_client
 from mybot.app.logging_setup import setup_logging
 from mybot.remote.mcp_manager import MCPManager
@@ -70,7 +70,8 @@ def run_service(config_path: Path) -> None:
     settings = load_settings(config_path)
     settings = replace(settings, stream_output=False)
     settings.workdir.mkdir(parents=True, exist_ok=True)
-    sync_steering_templates(settings.workdir)
+    settings.state_dir.mkdir(parents=True, exist_ok=True)
+    sync_steering_templates(settings.workdir, state_dir())
     sync_bundled_into_workspace(settings.workdir)
     setup_logging(settings.log_level, log_file=settings.log_file)
 
@@ -86,7 +87,7 @@ def run_service(config_path: Path) -> None:
         handlers, tools = build_tool_registry(settings, client, mcp_manager=mcp_manager)
         mcp_tools = mcp_manager.get_tools() if mcp_manager else []
         mcp_server_info = mcp_manager.get_server_info() if mcp_manager else []
-        session_manager = SessionManager(settings.workdir)
+        session_manager = SessionManager(settings.state_dir)
 
         router = MessageRouter(
             settings=settings,

@@ -96,7 +96,7 @@
 - **背景**：早期 REPL 在 [`cli.py`](../src/mybot/cli.py) 中维护单一列表，作为发给模型的 `messages`；没有持久化的「会话」抽象，多窗口/多任务心智模型与产品预期不符。
 - **原因**：未引入**会话标识**与**按会话存储**；压缩/归并逻辑若绑定在全局历史上，也无法按线程隔离。
 - **解决**（当前会话管理方案）：
-  1. **模型**：[`session.py`](../src/mybot/session.py) 中 **`Session`**（`key`、`title`、`messages`、元数据如滚动摘要 **`consolidated_prefix`**）与 **`SessionManager`**；每条会话对应 **`workdir/sessions/<safe_key>.jsonl`**，读写 JSONL。
+  1. **模型**：[`session.py`](../src/mybot/session.py) 中 **`Session`**（`key`、`title`、`messages`、元数据如滚动摘要 **`consolidated_prefix`**）与 **`SessionManager`**；每条会话对应 **`state_dir/sessions/<safe_key>.jsonl`**，读写 JSONL。
   2. **REPL**：启动时用 **`uuid4().hex`** 作为 **`chat_id`**，`get_or_create` 加载或新建；每轮用户发言后 **`agent_loop`** 仍操作当前 **`session.messages`**（与 `history` 同一引用），回合结束 **`manager.save(session)`**。
   3. **切换**：**`/session`**（及 **`/session list`**、**`/session <n>`**、**`/session new`**）经 **`_handle_slash_session`** 保存当前会话、**`load_fresh`** 目标或新建会话，更新 **`session` / `history`**；列表由磁盘会话与「仅内存未落盘当前会话」**`merge_list_with_current`** 合并展示。
   4. **agent**：[`agent.py`](../src/mybot/agent.py) 入口改为 **`Session`**，通过 **`build_api_messages(session)`** 组装 API 消息（含摘要前缀），**`_ensure_context_under_threshold`** / **`consolidate_session`** 在会话粒度上归并。
@@ -111,8 +111,8 @@
 - **背景**：会话隔离是刻意设计（见上条）；**持久化**只落在各 **`sessions/*.jsonl`**，没有把「用户画像」自动合并进每一条新会话的 prompt。
 - **原因**：大模型无独立长期记忆；跨会话共性只能来自 **workdir 内可读文件** 或 **每轮显式注入 system**。此前若未约定「写哪里、谁来维护」，模型不会稳定地把偏好落到磁盘，新会话也读不到。
 - **解决**：在 **系统提示词** 中固定两件事（由 [`config.py`](../src/mybot/config.py) 的 **`system_prompt()`** 拼接）：
-  1. **`USER.md`**：非空时通过 **`_user_profile_block()`** 注入 **「User profile」** 节，把 workdir 根目录下该文件全文并入 **system**，使**任意会话**只要加载同一 workdir 就能看到同一份长期说明。
-  2. **维护规则**：通过 **`_user_profile_maintain_block()`** 写明 **`USER.md`** 绝对路径，要求模型在用户透露**可持续**的画像信息时，用 **`read_file` / `replace_in_file`（或 `write_file`）** 做**小步更新**；避免把聊天流水写入文件，也不要每条用户消息都改。首次同步的模板见 [`templates/USER.md`](../src/mybot/templates/USER.md)（由 steering 同步到 workdir）。
+  1. **`USER.md`**：非空时通过 **`_user_profile_block()`** 注入 **「User profile」** 节，把全局 `~/.mybot/USER.md` 的内容并入 **system**，使不同项目与会话都能共享同一份长期用户说明。
+  2. **维护规则**：通过 **`_user_profile_maintain_block()`** 写明 **`USER.md`** 绝对路径，要求模型在用户透露**可持续**的画像信息时，用 **`read_file` / `replace_in_file`（或 `write_file`）** 做**小步更新**；避免把聊天流水写入文件，也不要每条用户消息都改。首次同步的模板见 [`templates/USER.md`](../src/mybot/templates/USER.md)（由 steering 同步到全局状态目录）。
 - **相关文件**：[`src/mybot/config.py`](../src/mybot/config.py)（`_user_profile_block`、`_user_profile_maintain_block`、`system_prompt`）、[`src/mybot/templates/USER.md`](../src/mybot/templates/USER.md)
 
 ---

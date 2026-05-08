@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-from mybot.app.config import load_and_sync_config_keys
+from mybot.app.config import default_project_state_dir, default_workdir, load_and_sync_config_keys
 
 
 @dataclass(frozen=True)
@@ -69,8 +69,6 @@ def run_doctor(config_path: Path, *, timeout: float = 3.0) -> DoctorReport:
 
     workdir_raw = data.get("workdir")
     if workdir_raw is None or (isinstance(workdir_raw, str) and not workdir_raw.strip()):
-        from mybot.app.config import default_workdir
-
         workdir = default_workdir()
     else:
         workdir = Path(str(workdir_raw)).expanduser().resolve()
@@ -82,6 +80,20 @@ def run_doctor(config_path: Path, *, timeout: float = 3.0) -> DoctorReport:
         checks.append(_check("OK", "workdir", f"writable: {workdir}"))
     except OSError as exc:
         checks.append(_check("FAIL", "workdir", f"not writable: {workdir} ({exc})"))
+
+    state_dir_raw = data.get("state_dir")
+    if state_dir_raw is None or (isinstance(state_dir_raw, str) and not state_dir_raw.strip()):
+        project_state_dir = default_project_state_dir(workdir)
+    else:
+        project_state_dir = Path(str(state_dir_raw)).expanduser().resolve()
+    try:
+        project_state_dir.mkdir(parents=True, exist_ok=True)
+        probe = project_state_dir / ".mybot_doctor_write_test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        checks.append(_check("OK", "state_dir", f"writable: {project_state_dir}"))
+    except OSError as exc:
+        checks.append(_check("FAIL", "state_dir", f"not writable: {project_state_dir} ({exc})"))
 
     server = data.get("server") if isinstance(data.get("server"), dict) else {}
     checks.append(_check("OK" if server.get("transport") == "qq" else "WARN", "server.transport", str(server.get("transport") or "(empty)")))

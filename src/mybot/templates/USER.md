@@ -1,6 +1,6 @@
 # User profile
 
-> **mybot:** This file is created in your **workdir** on first run if missing. Fill it in to personalize behavior; leave sections blank if unused. The host injects this block into the system prompt when non-empty.
+> **mybot:** This file is created once under `~/.mybot/USER.md` if missing. Fill it in to personalize behavior across all projects; leave sections blank if unused. The host injects this block into the system prompt when non-empty.
 
 ## Basic information
 

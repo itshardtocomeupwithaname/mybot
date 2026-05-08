@@ -3,8 +3,8 @@ from pathlib import Path
 from mybot.sessions import SessionManager
 
 
-def test_session_manager_save_and_reload(tmp_workdir: Path):
-    manager = SessionManager(tmp_workdir)
+def test_session_manager_save_and_reload(tmp_state_dir: Path):
+    manager = SessionManager(tmp_state_dir)
     session = manager.get_or_create("chat-1")
     session.messages.append({"role": "user", "content": "hello"})
     session.messages.append({"role": "assistant", "content": "world"})
@@ -15,8 +15,8 @@ def test_session_manager_save_and_reload(tmp_workdir: Path):
     assert [msg["content"] for msg in reloaded.messages] == ["hello", "world"]
 
 
-def test_session_manager_delete_removes_session_and_history(tmp_workdir: Path):
-    manager = SessionManager(tmp_workdir)
+def test_session_manager_delete_removes_session_and_history(tmp_state_dir: Path):
+    manager = SessionManager(tmp_state_dir)
     session = manager.get_or_create("chat-2")
     manager.save(session)
     history_path = manager.history_path("chat-2")

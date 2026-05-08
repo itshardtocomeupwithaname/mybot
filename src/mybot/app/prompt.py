@@ -18,28 +18,24 @@ log = logging.getLogger(__name__)
 
 
 def _steering_block(workdir: Path) -> str:
-    """SOUL + AGENTS + TOOLS from workdir (or package fallback)."""
-    chunks: list[str] = []
-    for name in ("SOUL.md", "AGENTS.md", "TOOLS.md"):
-        text = read_steering_file(workdir, name).strip()
-        if text:
-            chunks.append(text)
-    if not chunks:
+    """Load project steering from AGENTS.md."""
+    text = read_steering_file(workdir, "AGENTS.md").strip()
+    if not text:
         return ""
-    return "# Steering\n\n" + "\n\n---\n\n".join(chunks)
+    return "# Steering\n\n" + text
 
 
-def _user_profile_block(workdir: Path) -> str:
-    """Read USER.md from workdir; return empty string if missing."""
-    text = read_steering_file(workdir, "USER.md").strip()
+def _user_profile_block(user_root: Path) -> str:
+    """Read USER.md from user state root; return empty string if missing."""
+    text = read_steering_file(user_root, "USER.md").strip()
     if not text:
         return ""
     return "# User profile\n\n" + text
 
 
-def _user_profile_maintain_block(workdir: Path) -> str:
+def _user_profile_maintain_block(user_root: Path) -> str:
     """Inject instructions for maintaining USER.md over time."""
-    path = (workdir / "USER.md").resolve()
+    path = (user_root / "USER.md").resolve()
     return f"""## User profile file (`USER.md`)
 Path: `{path}`
 
@@ -55,8 +51,10 @@ When present earlier in this prompt, the **User profile** block is the contents 
 
 def system_prompt(settings: Settings, mcp_tools: list[dict] | None = None) -> str:
     """Build the full system prompt: identity, runtime, workspace, tools, guidelines."""
+    from mybot.app.config import state_dir as global_state_dir
+
     workspace = str(settings.workdir.resolve())
-    history_dir = str((settings.workdir / "history").resolve())
+    history_dir = str((settings.state_dir / "history").resolve())
     sys_name = platform.system()
     machine = platform.machine()
     py_ver = platform.python_version()
@@ -161,10 +159,10 @@ Path: `{workspace}`
     steering = _steering_block(settings.workdir)
     if steering:
         parts.append(steering)
-    user_profile = _user_profile_block(settings.workdir)
+    user_profile = _user_profile_block(global_state_dir())
     if user_profile:
         parts.append(user_profile)
-    parts.append(_user_profile_maintain_block(settings.workdir))
+    parts.append(_user_profile_maintain_block(global_state_dir()))
 
     skills_summary = build_skills_summary(settings.workdir)
     if skills_summary:

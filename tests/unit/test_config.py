@@ -58,6 +58,7 @@ def test_load_and_sync_config_keys_recursively_backfills_nested_transport_fields
 
 def test_load_settings_parses_custom_values(tmp_path: Path, monkeypatch):
     workdir = tmp_path / "wd"
+    state_dir = tmp_path / "state"
     log_path = tmp_path / "custom.log"
     cfg = tmp_path / "config.json"
     cfg.write_text(
@@ -68,6 +69,7 @@ def test_load_settings_parses_custom_values(tmp_path: Path, monkeypatch):
                 "api_key": "secret",
                 "provider": "openai",
                 "workdir": str(workdir),
+                "state_dir": str(state_dir),
                 "log_file": str(log_path),
                 "stream_output": "off",
                 "web_search_provider": "tavily",
@@ -82,6 +84,7 @@ def test_load_settings_parses_custom_values(tmp_path: Path, monkeypatch):
 
     assert settings.provider == "openai"
     assert settings.workdir == workdir.resolve()
+    assert settings.state_dir == state_dir.resolve()
     assert settings.log_file == log_path.resolve()
     assert settings.stream_output is False
     assert settings.web_search_provider == "tavily"
@@ -98,12 +101,15 @@ def test_load_settings_uses_default_workdir_and_default_log_file(tmp_path: Path,
         encoding="utf-8",
     )
     default_wd = tmp_path / "default-workdir"
+    default_state = tmp_path / "default-state"
     monkeypatch.setattr(config, "default_workdir", lambda: default_wd)
+    monkeypatch.setattr(config, "default_project_state_dir", lambda workdir: default_state)
 
     settings = config.load_settings(cfg)
 
     assert settings.workdir == default_wd
-    assert settings.log_file == (default_wd / config.LOG_DIRNAME / f"{config.date.today().isoformat()}.log").resolve()
+    assert settings.state_dir == default_state
+    assert settings.log_file == (default_state / config.LOG_DIRNAME / f"{config.date.today().isoformat()}.log").resolve()
 
 
 def test_load_settings_rejects_invalid_provider(tmp_path: Path):
@@ -136,8 +142,11 @@ def test_load_settings_rejects_invalid_web_search_provider(tmp_path: Path):
 
 
 def test_system_prompt_includes_steering_user_profile_and_mcp(monkeypatch, tmp_path: Path):
+    state_dir = tmp_path / "state"
+    global_root = tmp_path / ".mybot"
     settings = config.Settings(
         workdir=tmp_path,
+        state_dir=state_dir,
         model_id="m",
         api_key="k",
         base_url=None,
@@ -170,14 +179,13 @@ def test_system_prompt_includes_steering_user_profile_and_mcp(monkeypatch, tmp_p
         },
     )
 
-    def fake_read(workdir: Path, name: str) -> str:
+    def fake_read(root: Path, name: str) -> str:
         return {
-            "SOUL.md": "soul text",
             "AGENTS.md": "agents text",
-            "TOOLS.md": "tools text",
             "USER.md": "user prefers concise answers",
         }[name]
 
+    monkeypatch.setattr(config, "state_dir", lambda: global_root)
     monkeypatch.setattr(prompt, "read_steering_file", fake_read)
     monkeypatch.setattr(prompt, "build_skills_summary", lambda workdir: "<skills></skills>")
 
@@ -186,6 +194,8 @@ def test_system_prompt_includes_steering_user_profile_and_mcp(monkeypatch, tmp_p
     assert "# Steering" in system_prompt_text
     assert "# User profile" in system_prompt_text
     assert "user prefers concise answers" in system_prompt_text
+    assert str((global_root / "USER.md").resolve()) in system_prompt_text
+    assert str(state_dir.resolve() / "history") in system_prompt_text
     assert "mcp__demo" in system_prompt_text
     assert str(tmp_path.resolve()) in system_prompt_text
     assert "replace_in_file" in system_prompt_text

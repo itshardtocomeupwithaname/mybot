@@ -1,4 +1,4 @@
-"""Session persistence: JSONL under workdir/sessions."""
+"""Session persistence: JSONL under state_dir/sessions."""
 
 from __future__ import annotations
 
@@ -215,15 +215,15 @@ def _derive_title(path: Path, meta: dict, msg_count: int) -> str:
 
 
 class SessionManager:
-    def __init__(self, workdir: Path) -> None:
-        self._workdir = Path(workdir).resolve()
-        self._sessions_dir = self._workdir / "sessions"
+    def __init__(self, state_dir: Path) -> None:
+        self._state_dir = Path(state_dir).resolve()
+        self._sessions_dir = self._state_dir / "sessions"
         self._sessions_dir.mkdir(parents=True, exist_ok=True)
         self._cache: dict[str, Session] = {}
 
     @property
-    def workdir(self) -> Path:
-        return self._workdir
+    def state_dir(self) -> Path:
+        return self._state_dir
 
     @property
     def sessions_dir(self) -> Path:
@@ -237,7 +237,7 @@ class SessionManager:
         返回:
             会话的 Markdown 历史文件路径
         """
-        return self._workdir / "history" / f"{safe_session_filename(key)}.md"
+        return self._state_dir / "history" / f"{safe_session_filename(key)}.md"
 
     def path_for_key(self, key: str) -> Path:
         """

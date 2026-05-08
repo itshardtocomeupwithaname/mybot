@@ -23,9 +23,17 @@ def tmp_workdir(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def settings(tmp_workdir: Path) -> Settings:
+def tmp_state_dir(tmp_path: Path) -> Path:
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    return state_dir
+
+
+@pytest.fixture
+def settings(tmp_workdir: Path, tmp_state_dir: Path) -> Settings:
     return Settings(
         workdir=tmp_workdir,
+        state_dir=tmp_state_dir,
         model_id="fake-model",
         api_key="fake-key",
         base_url=None,

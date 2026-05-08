@@ -1,4 +1,4 @@
-"""Layer 2/3: consolidate older turns into workdir/history/*.md and advance session cursor."""
+"""Layer 2/3: consolidate older turns into state_dir/history/*.md and advance session cursor."""
 
 from __future__ import annotations
 

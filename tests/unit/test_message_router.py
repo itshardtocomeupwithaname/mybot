@@ -47,16 +47,18 @@ def test_extract_remote_slash_command_normalizes_mobile_text():
     assert extract_remote_slash_command("/status\r\n") == "/status"
     assert extract_remote_slash_command("/status extra") == "/status"
     assert extract_remote_slash_command("/HELP") == "/help"
+    assert extract_remote_slash_command("/init-agents") == "/init-agents"
+    assert extract_remote_slash_command("/refresh-agents") == "/refresh-agents"
     assert extract_remote_slash_command("帮我解释 /status") is None
     assert extract_remote_slash_command("status") is None
     assert extract_remote_slash_command("/unknown") is None
 
 
-def test_router_rejects_unauthorized_user(settings, tmp_workdir):
+def test_router_rejects_unauthorized_user(settings, tmp_state_dir):
     router = MessageRouter(
         settings=settings,
         client=None,
-        session_manager=SessionManager(tmp_workdir),
+        session_manager=SessionManager(tmp_state_dir),
         tool_handlers={},
         tools=[],
         allowed_users={"allowed-user"},
@@ -75,11 +77,11 @@ def test_router_rejects_unauthorized_user(settings, tmp_workdir):
     assert decision.reply_text == "\u672a\u6388\u6743\u8bbf\u95ee\u3002"
 
 
-def test_router_discovery_mode_replies_with_sender_id(settings, tmp_workdir):
+def test_router_discovery_mode_replies_with_sender_id(settings, tmp_state_dir):
     router = MessageRouter(
         settings=settings,
         client=None,
-        session_manager=SessionManager(tmp_workdir),
+        session_manager=SessionManager(tmp_state_dir),
         tool_handlers={},
         tools=[],
         allowed_users=set(),
@@ -100,11 +102,11 @@ def test_router_discovery_mode_replies_with_sender_id(settings, tmp_workdir):
     assert "allowed_users" in (decision.reply_text or "")
 
 
-def test_router_ignores_group_message_without_mention_when_required(settings, tmp_workdir):
+def test_router_ignores_group_message_without_mention_when_required(settings, tmp_state_dir):
     router = MessageRouter(
         settings=settings,
         client=None,
-        session_manager=SessionManager(tmp_workdir),
+        session_manager=SessionManager(tmp_state_dir),
         tool_handlers={},
         tools=[],
         allowed_users={"user-1"},
@@ -126,8 +128,8 @@ def test_router_ignores_group_message_without_mention_when_required(settings, tm
     assert decision.reply_text is None
 
 
-def test_router_runs_agent_and_returns_last_assistant_text(settings, tmp_workdir):
-    manager = SessionManager(tmp_workdir)
+def test_router_runs_agent_and_returns_last_assistant_text(settings, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
 
     def fake_run_agent(session, **_kwargs):
         session.messages.append(
@@ -162,8 +164,8 @@ def test_router_runs_agent_and_returns_last_assistant_text(settings, tmp_workdir
     assert session.messages[-1]["role"] == "assistant"
 
 
-def test_router_remote_help_status_and_mcp_commands_do_not_run_agent(settings, tmp_workdir):
-    manager = SessionManager(tmp_workdir)
+def test_router_remote_help_status_and_mcp_commands_do_not_run_agent(settings, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
     calls = 0
 
     def fake_run_agent(session, **_kwargs):
@@ -193,7 +195,60 @@ def test_router_remote_help_status_and_mcp_commands_do_not_run_agent(settings, t
     assert manager.get_or_create("qq:private:user-1").messages == []
 
 
-def test_router_handle_message_keeps_immediate_command_fallback(settings, tmp_workdir):
+def test_router_remote_init_agents_creates_project_file(settings, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=manager,
+        tool_handlers={},
+        tools=[],
+        allowed_users={"user-1"},
+        run_agent=lambda *args, **kwargs: None,
+    )
+
+    reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/init-agents"))
+
+    assert "已创建 AGENTS.md" in (reply.text or "")
+    assert (settings.workdir / "AGENTS.md").is_file()
+
+
+def test_router_remote_refresh_agents_updates_project_file(settings, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=manager,
+        tool_handlers={},
+        tools=[],
+        allowed_users={"user-1"},
+        run_agent=lambda *args, **kwargs: None,
+    )
+    router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/init-agents"))
+
+    reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/refresh-agents"))
+
+    assert "已刷新 AGENTS.md" in (reply.text or "")
+
+
+def test_router_remote_refresh_agents_requires_existing_file(settings, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=manager,
+        tool_handlers={},
+        tools=[],
+        allowed_users={"user-1"},
+        run_agent=lambda *args, **kwargs: None,
+    )
+
+    reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/refresh-agents"))
+
+    assert "请先执行 /init-agents" in (reply.text or "")
+
+
+def test_router_handle_message_keeps_immediate_command_fallback(settings, tmp_state_dir):
     calls = 0
 
     def fake_run_agent(session, **_kwargs):
@@ -203,7 +258,7 @@ def test_router_handle_message_keeps_immediate_command_fallback(settings, tmp_wo
     router = MessageRouter(
         settings=settings,
         client=None,
-        session_manager=SessionManager(tmp_workdir),
+        session_manager=SessionManager(tmp_state_dir),
         tool_handlers={},
         tools=[],
         allowed_users={"user-1"},
@@ -216,8 +271,8 @@ def test_router_handle_message_keeps_immediate_command_fallback(settings, tmp_wo
     assert calls == 0
 
 
-def test_router_remote_new_resets_current_session(settings, tmp_workdir):
-    manager = SessionManager(tmp_workdir)
+def test_router_remote_new_resets_current_session(settings, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
     key = "qq:private:user-1"
     session = manager.get_or_create(key)
     session.messages.append({"role": "user", "content": "old"})
@@ -245,8 +300,8 @@ def test_router_remote_new_resets_current_session(settings, tmp_workdir):
     assert not history.exists()
 
 
-def test_router_sends_tool_progress_replies(settings, tmp_workdir):
-    manager = SessionManager(tmp_workdir)
+def test_router_sends_tool_progress_replies(settings, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
     progress: list[ReplyPayload] = []
 
     def fake_run_agent(session, **kwargs):
@@ -292,7 +347,7 @@ def test_router_sends_tool_progress_replies(settings, tmp_workdir):
     assert progress[1].text == "[tool] bash 执行成功 · 123ms\nresult: 12 passed in 1.23s"
 
 
-def test_router_can_send_only_finish_tool_progress(settings, tmp_workdir):
+def test_router_can_send_only_finish_tool_progress(settings, tmp_state_dir):
     progress: list[ReplyPayload] = []
 
     def fake_run_agent(session, **kwargs):
@@ -316,7 +371,7 @@ def test_router_can_send_only_finish_tool_progress(settings, tmp_workdir):
     router = MessageRouter(
         settings=settings,
         client=None,
-        session_manager=SessionManager(tmp_workdir),
+        session_manager=SessionManager(tmp_state_dir),
         tool_handlers={},
         tools=[],
         allowed_users={"user-1"},
@@ -332,8 +387,8 @@ def test_router_can_send_only_finish_tool_progress(settings, tmp_workdir):
     assert [payload.text for payload in progress] == ["[tool] grep 执行失败 · 5ms\nerror: boom"]
 
 
-def test_router_extracts_screenshot_paths_from_tool_results(settings, tmp_workdir):
-    manager = SessionManager(tmp_workdir)
+def test_router_extracts_screenshot_paths_from_tool_results(settings, tmp_workdir, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
     screenshot_dir = tmp_workdir / "artifacts" / "screenshots"
     screenshot_dir.mkdir(parents=True)
     first = screenshot_dir / "one.png"
@@ -406,8 +461,8 @@ def test_router_extracts_screenshot_paths_from_tool_results(settings, tmp_workdi
     assert reply.image_paths == (str(first), str(second))
 
 
-def test_router_limits_returned_images_and_appends_notice(settings, tmp_workdir):
-    manager = SessionManager(tmp_workdir)
+def test_router_limits_returned_images_and_appends_notice(settings, tmp_workdir, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
     screenshot_dir = tmp_workdir / "artifacts" / "screenshots"
     screenshot_dir.mkdir(parents=True)
     image_paths = []

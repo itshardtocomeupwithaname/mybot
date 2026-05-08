@@ -171,6 +171,8 @@ mybot -c ./cfg.json
 python -m mybot.cli
 ```
 
+项目级规则文件 `AGENTS.md` 不会在首次启动时自动生成；如果当前工作区还没有它，可在 REPL 中显式执行 `/init-agents` 创建一份更接近主流 coding agent 风格的项目说明文档。该命令会用一个带工具的子 agent 主动读取关键文件并分析代码库，生成 `Project Overview`、`Commands`、`Architecture`、`Domain Concepts`、`API Conventions`、`Testing`、`Gotchas` 和 `Verification Guidance` 等区块，因此通常会比纯模板生成慢一些，但产物会更贴近项目实际情况。后续如果项目结构或命令发生变化，可用 `/refresh-agents` 只刷新自动维护区块，不覆盖手写规则。
+
 如果你偏好 Conda，也可以这样安装：
 
 ```bash
@@ -200,7 +202,8 @@ pip install -e .
 | `model_id` | 模型 ID，必填 |
 | `api_key` | 对应 provider 的 API key，必填 |
 | `base_url` | 可选，自定义兼容端或代理地址 |
-| `workdir` | agent 的受限工作区；留空时使用默认工作区 |
+| `workdir` | agent 的受限工作区；留空时默认使用启动命令时的当前目录 |
+| `state_dir` | agent 的项目状态目录；留空时默认使用 `~/.mybot/projects/<project-id>` |
 | `stream_output` | 是否流式输出模型文本，默认 `true` |
 | `token_threshold` | 输入 token 超过阈值时触发自动压缩 |
 
@@ -227,8 +230,8 @@ pip install -e .
 ### Skills 与 Steering
 
 - 启动时会把包内 `bundled_skills` 同步到 `workdir/skills/`
-- 系统提示会把 `SOUL.md`、`AGENTS.md`、`TOOLS.md`、`USER.md` 注入到运行时上下文
-- `USER.md` 可作为跨会话长期用户画像文件使用
+- 系统提示会把项目工作区中的 `AGENTS.md` 注入到运行时上下文
+- 全局 `USER.md` 位于 `~/.mybot/USER.md`，用于保存跨项目的长期用户画像
 
 ## 工具能力
 
@@ -270,7 +273,7 @@ agent 可以在受限 `workdir` 中执行文件、搜索、shell 和网页相关
 为缓解 coding agent 长会话中的 token 膨胀问题，项目实现了三层 context compaction：
 
 1. **Micro**：在每次请求前，把较早的大型 `tool_result` 替换成短占位符，保留最近结果原文
-2. **Auto**：当 `count_tokens` 超过 `token_threshold` 时，对较老历史做摘要整合，并写入 `workdir/history/*.md`
+2. **Auto**：当 `count_tokens` 超过 `token_threshold` 时，对较老历史做摘要整合，并写入 `state_dir/history/*.md`
 3. **Manual**：模型调用 `compact` 工具时，宿主执行与 auto 相同的摘要逻辑
 
 这套设计的目标不是“尽可能删除历史”，而是在保留任务语义的前提下控制上下文体积。
@@ -427,7 +430,7 @@ mybot/
 - **系统时间**：`system_prompt` 会注入主机本地时间；CLI 在每轮用户输入前重建 system，避免长会话时间陈旧
 - **Token usage**：若 provider 返回 usage，会显示真实 token 与成本估算；若兼容 OpenAI 接口不返回 usage，会显示 `usage unavailable`，而不是误报为 0
 - **UTF-8**：推荐终端使用 UTF-8，以正确显示 Rich 风格输出与 banner
-- **开发者入口**：仓库根目录 `AGENT.md` 用于帮助开发者快速理解项目；运行时实际读取的是 `workdir/AGENTS.md`
+- **开发者入口**：仓库根目录 `AGENT.md` 用于帮助开发者快速理解项目；运行时实际读取的是当前工作区中的 `AGENTS.md`
 
 ## 路线图
 

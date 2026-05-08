@@ -16,8 +16,8 @@ MyBot 现在是一个本地运行的 Python 智能体宿主，既支持原有的
 - `mybot`：进入本地 Rich REPL。
 - `mybot init`：交互式写入 `provider / model_id / api_key / base_url`。
 - `mybot serve`：启动远程消息服务，当前只支持 QQ 官方机器人单聊，平台由 `config.json` 中 `server.transport` 决定。
-- 多会话持久化：`workdir/sessions/*.jsonl`
-- 历史摘要：`workdir/history/*.md`
+- 多会话持久化：`state_dir/sessions/*.jsonl`
+- 历史摘要：`state_dir/history/*.md`
 
 ### 2. Agent 主流程
 
@@ -31,7 +31,7 @@ MyBot 现在是一个本地运行的 Python 智能体宿主，既支持原有的
 ### 3. 上下文压缩
 
 - `micro`：旧 `tool_result` 占位或截断
-- `auto`：超 token 阈值时归并历史并写入 `workdir/history/`
+- `auto`：超 token 阈值时归并历史并写入 `state_dir/history/`
 - `manual`：通过 `compact` 工具触发
 
 ### 4. 远程 QQ 单聊服务
@@ -104,7 +104,7 @@ MyBot 现在是一个本地运行的 Python 智能体宿主，既支持原有的
 
 - 支持 stdio / HTTP MCP，管理器在 `src/mybot/mcp_manager.py`
 - 支持工作区 skills 与内置 skills
-- 启动时同步并读取 `SOUL.md / AGENTS.md / TOOLS.md / USER.md`
+- 启动时同步并读取工作区中的 `AGENTS.md`，以及全局 `~/.mybot/USER.md`
 
 ## 安装与启动
 
@@ -134,7 +134,8 @@ python -m mybot.cli
 ## 配置重点
 
 - 默认配置文件：`~/.mybot/config.json`
-- 默认工作区：`~/.mybot/workspace`
+- 默认工作区：启动 `mybot` 时的当前目录
+- 默认项目状态目录：`~/.mybot/projects/<project-id>`
 
 远程服务相关关键配置：
 
