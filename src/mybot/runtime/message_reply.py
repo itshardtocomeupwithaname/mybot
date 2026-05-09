@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 from typing import Callable
 
 from mybot.runtime.agent_tools import ToolEvent
@@ -49,6 +50,22 @@ def _parse_tool_result_payload(content: object) -> dict | None:
     return payload if isinstance(payload, dict) else None
 
 
+def _extract_markdown_image_path(content: object, workdir: Path) -> Path | None:
+    if not isinstance(content, str):
+        return None
+    match = re.search(r"\[Screenshot of [^\]]+\]\(([^)]+\.png)\)", content, flags=re.IGNORECASE)
+    if not match:
+        return None
+    raw = match.group(1).strip()
+    rel = raw[2:] if raw.startswith("./") else raw
+    path = (workdir / rel).resolve()
+    try:
+        path.relative_to(workdir.resolve())
+    except ValueError:
+        return None
+    return path if path.is_file() else None
+
+
 def _resolve_image_path(payload: dict, workdir: Path) -> Path | None:
     abs_path_raw = payload.get("abs_path")
     if isinstance(abs_path_raw, str) and abs_path_raw.strip():
@@ -74,11 +91,11 @@ def extract_screenshot_paths(messages: list[dict], *, workdir: Path, max_images:
             if not isinstance(part, dict) or part.get("type") != "tool_result":
                 continue
             payload = _parse_tool_result_payload(part.get("content"))
-            if not isinstance(payload, dict):
-                continue
-            if str(payload.get("kind") or "") != "desktop.screenshot":
-                continue
-            path = _resolve_image_path(payload, workdir)
+            path: Path | None = None
+            if isinstance(payload, dict) and str(payload.get("kind") or "") == "desktop.screenshot":
+                path = _resolve_image_path(payload, workdir)
+            else:
+                path = _extract_markdown_image_path(part.get("content"), workdir)
             if path is not None:
                 all_paths.append(str(path))
     return all_paths[:max_images], len(all_paths)

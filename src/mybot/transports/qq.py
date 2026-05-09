@@ -6,6 +6,7 @@ import base64
 import inspect
 import re
 from pathlib import Path
+import threading
 from typing import Any, Callable
 
 from mybot.transports.base import IncomingMessage, ReplyCallback, ReplyPayload, SubmitHandler
@@ -60,7 +61,8 @@ class _SdkQQRuntime:
         self._config = config
         self._client: Any | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._msg_seq = 0
+        self._msg_seq_by_reply_key: dict[tuple[str, str | None], int] = {}
+        self._msg_seq_lock = threading.Lock()
         self._outbound_queue: asyncio.Queue[tuple[Any, Any, ReplyPayload]] | None = None
         self._outbound_task: asyncio.Task | None = None
 
@@ -221,6 +223,7 @@ class _SdkQQRuntime:
         text: str,
         image_paths: tuple[str, ...],
     ) -> None:
+        log.info("QQ reply start openid=%s msg_id=%s images=%s text_len=%s", openid, msg_id, len(image_paths), len(text))
         failed_images = 0
         for image_path in image_paths:
             try:
@@ -228,12 +231,15 @@ class _SdkQQRuntime:
                 if not media:
                     failed_images += 1
                     continue
+                seq = self._next_msg_seq(openid=openid, msg_id=msg_id)
+                log.info("QQ send image openid=%s msg_id=%s seq=%s path=%s", openid, msg_id, seq, image_path)
                 await self._post_c2c_message(
                     client,
                     openid=openid,
                     msg_id=msg_id,
                     msg_type=7,
                     media=media,
+                    msg_seq=seq,
                 )
             except Exception as exc:
                 failed_images += 1
@@ -245,12 +251,15 @@ class _SdkQQRuntime:
                 + f"\n\n有 {failed_images} 张图片发送失败，文件已保存在本地工作区。"
             ).strip()
         if text:
+            seq = self._next_msg_seq(openid=openid, msg_id=msg_id)
+            log.info("QQ send text openid=%s msg_id=%s seq=%s text_len=%s", openid, msg_id, seq, len(text))
             await self._post_c2c_message(
                 client,
                 openid=openid,
                 msg_id=msg_id,
                 msg_type=0,
                 content=text,
+                msg_seq=seq,
             )
 
     def _run_sync_send(
@@ -261,18 +270,22 @@ class _SdkQQRuntime:
         text: str,
         image_paths: tuple[str, ...],
     ) -> None:
+        log.info("QQ sync reply start openid=%s msg_id=%s images=%s text_len=%s", openid, msg_id, len(image_paths), len(text))
         failed_images = 0
         for image_path in image_paths:
             media = self._upload_c2c_image_sync(client, openid, image_path)
             if not media:
                 failed_images += 1
                 continue
+            seq = self._next_msg_seq(openid=openid, msg_id=msg_id)
+            log.info("QQ sync send image openid=%s msg_id=%s seq=%s path=%s", openid, msg_id, seq, image_path)
             self._post_c2c_message_sync(
                 client,
                 openid=openid,
                 msg_id=msg_id,
                 msg_type=7,
                 media=media,
+                msg_seq=seq,
             )
         if failed_images:
             text = (
@@ -280,12 +293,15 @@ class _SdkQQRuntime:
                 + f"\n\n有 {failed_images} 张图片发送失败，文件已保存在本地工作区。"
             ).strip()
         if text:
+            seq = self._next_msg_seq(openid=openid, msg_id=msg_id)
+            log.info("QQ sync send text openid=%s msg_id=%s seq=%s text_len=%s", openid, msg_id, seq, len(text))
             self._post_c2c_message_sync(
                 client,
                 openid=openid,
                 msg_id=msg_id,
                 msg_type=0,
                 content=text,
+                msg_seq=seq,
             )
 
     async def _post_c2c_message(self, client: Any, **kwargs: Any) -> Any:
@@ -299,8 +315,14 @@ class _SdkQQRuntime:
         method = getattr(api, "post_c2c_message", None) if api is not None else None
         if not callable(method):
             raise RuntimeError("当前 qq-botpy client 不支持 C2C 文本回复")
-        self._msg_seq += 1
-        return method(**kwargs, msg_seq=self._msg_seq)
+        return method(**kwargs)
+
+    def _next_msg_seq(self, *, openid: str, msg_id: str | None) -> int:
+        key = (openid, msg_id)
+        with self._msg_seq_lock:
+            current = self._msg_seq_by_reply_key.get(key, 0) + 1
+            self._msg_seq_by_reply_key[key] = current
+            return current
 
     async def _upload_c2c_image(self, client: Any, openid: str, image_path: str) -> Any | None:
         result = self._upload_c2c_image_sync(client, openid, image_path)

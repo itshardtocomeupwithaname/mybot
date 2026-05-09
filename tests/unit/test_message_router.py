@@ -526,6 +526,51 @@ def test_router_limits_returned_images_and_appends_notice(settings, tmp_workdir,
     assert "2" in (reply.text or "")
 
 
+def test_router_extracts_playwright_screenshot_markdown_paths(settings, tmp_workdir, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
+    screenshot = tmp_workdir / "frontend-opened-current.png"
+    screenshot.write_bytes(b"png")
+
+    def fake_run_agent(session, **_kwargs):
+        session.messages.append(
+            {"role": "assistant", "content": [{"type": "text", "text": "done, screenshot taken"}]}
+        )
+        session.messages.append(
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "tool-1",
+                        "content": "### Result\n- [Screenshot of full page](./frontend-opened-current.png)\n",
+                    }
+                ],
+            }
+        )
+
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=manager,
+        tool_handlers={},
+        tools=[],
+        allowed_users={"user-1"},
+        run_agent=fake_run_agent,
+        max_reply_images=2,
+    )
+
+    reply = router.handle_message(
+        IncomingMessage(
+            transport="qq",
+            conversation_id="conv-1",
+            sender_id="user-1",
+            text="take playwright screenshot",
+        )
+    )
+
+    assert reply.image_paths == (str(screenshot),)
+
+
 def test_extract_last_assistant_text_falls_back_when_empty():
     session = Session.empty("chat-1")
     session.messages.append({"role": "user", "content": "hi"})

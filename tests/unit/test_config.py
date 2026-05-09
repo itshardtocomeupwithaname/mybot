@@ -90,6 +90,34 @@ def test_load_settings_parses_custom_values(tmp_path: Path, monkeypatch):
     assert settings.web_search_provider == "tavily"
     assert settings.tavily_api_key == "tvly-test"
     assert settings.web_search_timeout == 7
+
+
+def test_system_prompt_mentions_desktop_vs_playwright_screenshots(tmp_path: Path):
+    workdir = tmp_path / "wd"
+    state_dir = tmp_path / "state"
+    cfg = tmp_path / "config.json"
+    workdir.mkdir()
+    state_dir.mkdir()
+    cfg.write_text(
+        json.dumps(
+            {
+                **config.default_config_data(),
+                "model_id": "gpt-4o-mini",
+                "api_key": "secret",
+                "provider": "openai",
+                "workdir": str(workdir),
+                "state_dir": str(state_dir),
+                "log_file": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    settings = config.load_settings(cfg)
+    text = prompt.system_prompt(settings, mcp_tools=[{"name": "mcp__playwright__browser_take_screenshot", "description": "Take page screenshot"}])
+
+    assert "desktop, native apps, or the whole screen" in text
+    assert "prefer the Playwright screenshot tool" in text
     assert settings.server["transport"] == "qq"
     assert settings.transports["qq"]["sandbox"] is True
 

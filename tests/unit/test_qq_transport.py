@@ -149,6 +149,27 @@ def test_reply_payload_increments_msg_seq():
     assert [call["msg_seq"] for call in calls] == [1, 2]
 
 
+def test_reply_payload_msg_seq_restarts_for_new_incoming_message():
+    calls: list[dict] = []
+
+    class _Api:
+        def post_c2c_message(self, **kwargs):
+            calls.append(kwargs)
+
+    class _Client:
+        api = _Api()
+
+    runtime = _SdkQQRuntime({})
+    message1 = {"id": "msg-1", "author": {"user_openid": "openid-1"}}
+    message2 = {"id": "msg-2", "author": {"user_openid": "openid-1"}}
+
+    runtime._reply_payload(_Client(), message1, ReplyPayload(text="one"))
+    runtime._reply_payload(_Client(), message1, ReplyPayload(text="two"))
+    runtime._reply_payload(_Client(), message2, ReplyPayload(text="three"))
+
+    assert [call["msg_seq"] for call in calls] == [1, 2, 1]
+
+
 def test_reply_payload_uploads_and_sends_image(tmp_path):
     image = tmp_path / "screen.png"
     image.write_bytes(b"image-bytes")
