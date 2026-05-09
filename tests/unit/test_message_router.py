@@ -212,6 +212,7 @@ def test_router_remote_init_creates_project_file(settings, tmp_state_dir):
 
     assert "已创建 AGENTS.md" in (reply.text or "")
     assert (settings.workdir / "AGENTS.md").is_file()
+    assert "Deep analysis skipped: missing_client" in (reply.text or "")
 
 
 def test_router_remote_init_updates_project_file(settings, tmp_state_dir):

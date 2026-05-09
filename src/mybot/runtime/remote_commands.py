@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from mybot.app.agents_init import upsert_agents_file_with_analysis
+from mybot.app.agents_init import format_analysis_notice, upsert_agents_file_with_analysis
 from mybot.llm.adapter import LLMClient
 from mybot.app.config import Settings
 from mybot.cli.slash_commands import (
@@ -78,10 +78,12 @@ def handle_remote_command(
             tool_handlers=tool_handlers,
             tools=tools,
         )
+        notice = format_analysis_notice(result.analysis_status, result.analysis_reason)
+        suffix = f"\n{notice}" if notice and result.action in {"created", "refreshed"} else ""
         if result.action == "created":
-            return text_reply(f"已创建 AGENTS.md\npath: {result.path}")
+            return text_reply(f"已创建 AGENTS.md\npath: {result.path}{suffix}")
         if result.action == "refreshed":
-            return text_reply(f"已刷新 AGENTS.md\npath: {result.path}")
+            return text_reply(f"已刷新 AGENTS.md\npath: {result.path}{suffix}")
         if result.reason == "missing_markers":
             return text_reply("现有 AGENTS.md 缺少 AUTO 区块标记，无法安全刷新。")
         return text_reply(f"无法初始化 AGENTS.md\npath: {result.path}")

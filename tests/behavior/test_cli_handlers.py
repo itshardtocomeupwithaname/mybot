@@ -84,6 +84,15 @@ def test_handle_slash_init_creates_file(settings):
     assert (settings.workdir / "AGENTS.md").is_file()
 
 
+def test_handle_slash_init_uses_spinner_and_skip_notice(settings, capsys):
+    handled = commands._handle_slash_init("/init", settings, client=None, tool_handlers={}, tools=[])
+
+    captured = capsys.readouterr()
+    assert handled is True
+    assert "正在分析项目结构" not in captured.out
+    assert "Deep analysis skipped: missing_client" in captured.out
+
+
 def test_handle_slash_init_updates_existing_file(settings):
     commands._handle_slash_init("/init", settings, client=None, tool_handlers={}, tools=[])
     handled = commands._handle_slash_init("/init", settings, client=None, tool_handlers={}, tools=[])

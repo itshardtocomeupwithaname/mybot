@@ -20,7 +20,7 @@ from rich.text import Text
 from mybot.cli._console import console
 
 from mybot.runtime.agent import agent_loop, _history_path_for_session, _prepare_request_context
-from mybot.app.agents_init import upsert_agents_file_with_analysis
+from mybot.app.agents_init import format_analysis_notice, upsert_agents_file_with_analysis
 from mybot.app.config import (
     credentials_configured,
     ensure_config_file,
@@ -102,14 +102,14 @@ def _handle_slash_status(query: str, settings, session: Session) -> bool:
 def _handle_slash_init(query: str, settings, *, client=None, tool_handlers=None, tools=None) -> bool:
     if query.strip().lower() != "/init":
         return False
-    console.print("[dim]正在分析项目结构...[/]")
-    result = upsert_agents_file_with_analysis(
-        settings.workdir,
-        settings=settings,
-        client=client,
-        tool_handlers=tool_handlers,
-        tools=tools,
-    )
+    with console.status("[dim]mybot is thinking...[/dim]", spinner="dots"):
+        result = upsert_agents_file_with_analysis(
+            settings.workdir,
+            settings=settings,
+            client=client,
+            tool_handlers=tool_handlers,
+            tools=tools,
+        )
     if result.action == "created":
         console.print(f"[green]已创建 AGENTS.md[/]\n[dim]{result.path}[/]\n")
     elif result.action == "refreshed":
@@ -118,6 +118,10 @@ def _handle_slash_init(query: str, settings, *, client=None, tool_handlers=None,
         console.print("[yellow]现有 AGENTS.md 缺少 AUTO 区块标记，无法安全刷新。[/]\n")
     else:
         console.print(f"[yellow]无法初始化 AGENTS.md[/]\n[dim]{result.path}[/]\n")
+    notice = format_analysis_notice(result.analysis_status, result.analysis_reason)
+    if notice and result.action in {"created", "refreshed"}:
+        style = "dim" if result.analysis_status == "completed" else "yellow"
+        console.print(f"[{style}]{notice}[/]\n")
     return True
 
 
