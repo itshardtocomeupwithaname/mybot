@@ -13,14 +13,14 @@ def format_slash_help(*, mode: str) -> str:
         "/status     查看当前状态",
         "/new        开启新会话",
         "/init       初始化或刷新项目 AGENTS.md",
-        "/plan       生成当前任务计划",
-        "/build      切回 build 模式，并执行已生成计划",
-        "/clear-plan 清空当前计划",
         "/mcp        查看 MCP 状态",
     ]
     if mode == "cli":
         lines.extend(
             [
+                "/plan       生成当前任务计划",
+                "/build      切回 build 模式，并执行已生成计划",
+                "/clear-plan 清空当前计划",
                 "/session    管理历史会话",
                 "/compact    压缩当前会话",
                 "q/exit/bye  退出",
