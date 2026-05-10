@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-BG_DIRNAME = "services"
+BG_DIRNAME = "background"
 LOGS_DIRNAME = "logs"
 REGISTRY_FILENAME = "registry.json"
 
@@ -35,18 +35,24 @@ class BgRecord:
         return asdict(self)
 
 
-def _registry_path(workdir: Path) -> Path:
-    return workdir / BG_DIRNAME / REGISTRY_FILENAME
+def _legacy_registry_path(workdir: Path) -> Path:
+    return workdir / "services" / REGISTRY_FILENAME
 
 
-def logs_dir(workdir: Path) -> Path:
-    d = workdir / BG_DIRNAME / LOGS_DIRNAME
+def _registry_path(state_dir: Path) -> Path:
+    return state_dir / BG_DIRNAME / REGISTRY_FILENAME
+
+
+def logs_dir(state_dir: Path) -> Path:
+    d = state_dir / BG_DIRNAME / LOGS_DIRNAME
     d.mkdir(parents=True, exist_ok=True)
     return d
 
 
-def load_registry(workdir: Path) -> dict[str, BgRecord]:
-    rp = _registry_path(workdir)
+def load_registry(state_dir: Path, *, workdir: Path | None = None) -> dict[str, BgRecord]:
+    rp = _registry_path(state_dir)
+    if not rp.exists() and workdir is not None:
+        rp = _legacy_registry_path(workdir)
     if not rp.exists():
         return {}
     try:
@@ -57,8 +63,8 @@ def load_registry(workdir: Path) -> dict[str, BgRecord]:
         return {}
 
 
-def save_registry(workdir: Path, registry: dict[str, BgRecord]) -> None:
-    rp = _registry_path(workdir)
+def save_registry(state_dir: Path, registry: dict[str, BgRecord]) -> None:
+    rp = _registry_path(state_dir)
     rp.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "entries": {k: v.to_dict() for k, v in sorted(registry.items())}
@@ -68,18 +74,18 @@ def save_registry(workdir: Path, registry: dict[str, BgRecord]) -> None:
     tmp.replace(rp)
 
 
-def save_record(workdir: Path, record: BgRecord) -> None:
-    registry = load_registry(workdir)
+def save_record(state_dir: Path, record: BgRecord, *, workdir: Path | None = None) -> None:
+    registry = load_registry(state_dir, workdir=workdir)
     registry[str(record.pid)] = record
-    save_registry(workdir, registry)
+    save_registry(state_dir, registry)
 
 
-def remove_record(workdir: Path, pid: int) -> None:
-    registry = load_registry(workdir)
+def remove_record(state_dir: Path, pid: int, *, workdir: Path | None = None) -> None:
+    registry = load_registry(state_dir, workdir=workdir)
     key = str(pid)
     if key in registry:
         del registry[key]
-        save_registry(workdir, registry)
+        save_registry(state_dir, registry)
 
 
 def now_iso() -> str:

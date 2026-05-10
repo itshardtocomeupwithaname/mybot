@@ -10,11 +10,17 @@ from mybot.tools.bg_registry import BgRecord, logs_dir, now_iso, save_record
 _DANGEROUS = ["rm -rf /", "sudo", "shutdown", "reboot", "> /dev/"]
 
 
-def run_bash(command: str, workdir: Path, background: bool = False, name: str | None = None) -> str:
+def run_bash(
+    command: str,
+    workdir: Path,
+    background: bool = False,
+    name: str | None = None,
+    state_dir: Path | None = None,
+) -> str:
     if any(d in command for d in _DANGEROUS):
         return "Error: Dangerous command blocked"
     if background:
-        return _run_background(command, workdir, name=name)
+        return _run_background(command, workdir, state_dir=state_dir or workdir, name=name)
     return _run_foreground(command, workdir)
 
 
@@ -71,9 +77,9 @@ def _run_foreground(command: str, workdir: Path) -> str:
             return "Error: Timeout (60s)"
 
 
-def _run_background(command: str, workdir: Path, name: str | None = None) -> str:
+def _run_background(command: str, workdir: Path, state_dir: Path, name: str | None = None) -> str:
     try:
-        log_dir = logs_dir(workdir)
+        log_dir = logs_dir(state_dir)
         stamp = _bg_stamp()
         log_path = log_dir / f"bg_{stamp}.log"
         log_dir.mkdir(parents=True, exist_ok=True)
@@ -115,7 +121,7 @@ def _run_background(command: str, workdir: Path, name: str | None = None) -> str
             started_at=now_iso(),
             name=record_name,
         )
-        save_record(workdir, record)
+        save_record(state_dir, record, workdir=workdir)
 
         lines = [
             "Background process started.",

@@ -42,6 +42,7 @@ def _make_handler_factory(settings: Settings) -> Callable[..., Callable[..., str
     ``settings.workdir`` when needed, and forwards to the underlying implementation.
     """
     wd = settings.workdir
+    state_dir = settings.state_dir
 
     def _factory(
         fn: Callable[..., str],
@@ -61,6 +62,8 @@ def _make_handler_factory(settings: Settings) -> Callable[..., Callable[..., str
                 args.insert(0, wd)
             elif workdir_position == "last":
                 args.append(wd)
+            if fn is run_bash:
+                data.setdefault("state_dir", state_dir)
             return fn(*args, **data, **fixed_values)
 
         return _handler

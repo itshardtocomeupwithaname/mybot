@@ -50,6 +50,8 @@ def test_build_tool_registry_includes_subagent_and_compact(monkeypatch, settings
     child_tool_names = [tool["name"] for tool in DummySubagentManager.last_init["child_tools"]]
     assert "compact" not in child_tool_names
     assert "run_subagent" not in child_tool_names
+    result = handlers["bash"](command='python -c "print(1)"')
+    assert "1" in result
 
 
 def test_build_tool_registry_merges_mcp_tools(monkeypatch, settings):
@@ -63,3 +65,29 @@ def test_build_tool_registry_merges_mcp_tools(monkeypatch, settings):
 
     assert handlers["mcp__demo"](value="x") == "mcp:x"
     assert any(tool["name"] == "mcp__demo" for tool in tools)
+
+
+def test_bash_handler_passes_state_dir_for_background(monkeypatch, settings):
+    captured = {}
+
+    def fake_run_bash(command, workdir, background=False, name=None, state_dir=None):
+        captured.update(
+            {
+                "command": command,
+                "workdir": workdir,
+                "background": background,
+                "name": name,
+                "state_dir": state_dir,
+            }
+        )
+        return "ok"
+
+    monkeypatch.setattr(registry, "run_bash", fake_run_bash)
+
+    handlers, _tools = registry._standard_tool_handlers(settings), None
+    result = handlers["bash"](command="npm run dev", background=True, name="web")
+
+    assert result == "ok"
+    assert captured["workdir"] == settings.workdir
+    assert captured["state_dir"] == settings.state_dir
+    assert captured["background"] is True
