@@ -41,3 +41,71 @@ def test_extract_openai_usage_fallback_from_response_wrapper():
     assert usage is not None
     assert usage.input_tokens == 5
     assert usage.output_tokens == 6
+
+
+def test_openai_response_to_llm_keeps_reasoning_content():
+    response = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="ok", tool_calls=[], reasoning_content="thinking..."), finish_reason="stop")],
+        usage=SimpleNamespace(prompt_tokens=1, completion_tokens=2),
+    )
+    llm = _openai_response_to_llm(response)
+    assert llm.reasoning_content == "thinking..."
+
+
+def test_openai_response_to_llm_reasoning_content_none_when_absent():
+    response = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="ok", tool_calls=[]), finish_reason="stop")],
+        usage=SimpleNamespace(prompt_tokens=1, completion_tokens=2),
+    )
+    llm = _openai_response_to_llm(response)
+    assert llm.reasoning_content is None
+
+
+def test_openai_stream_collects_reasoning_content():
+    chunk = SimpleNamespace(
+        choices=[SimpleNamespace(delta=SimpleNamespace(content="answer", tool_calls=None, reasoning_content="step1"), finish_reason=None)],
+        usage=None,
+    )
+    chunk2 = SimpleNamespace(
+        choices=[SimpleNamespace(delta=SimpleNamespace(content="", tool_calls=None, reasoning_content=" step2"), finish_reason="stop")],
+        usage=None,
+    )
+    stream = _OpenAIStream(iter([chunk, chunk2]))
+    "".join(stream.text_stream)
+    response = stream.get_final_response()
+    assert response.reasoning_content == "step1 step2"
+
+
+def test_openai_stream_reasoning_content_none_when_absent():
+    chunk = SimpleNamespace(
+        choices=[SimpleNamespace(delta=SimpleNamespace(content="ok", tool_calls=None), finish_reason="stop")],
+        usage=None,
+    )
+    stream = _OpenAIStream(iter([chunk]))
+    "".join(stream.text_stream)
+    response = stream.get_final_response()
+    assert response.reasoning_content is None
+
+
+def test_anthropic_to_openai_passes_back_reasoning_content():
+    from mybot.llm.openai_adapter import _anthropic_to_openai_messages
+
+    messages = [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": [{"type": "text", "text": "hello"}], "reasoning_content": "let me think"},
+        {"role": "user", "content": "thanks"},
+    ]
+    oai = _anthropic_to_openai_messages("", messages)
+    assert len(oai) == 3
+    assert oai[1]["reasoning_content"] == "let me think"
+
+
+def test_anthropic_to_openai_omits_reasoning_content_when_none():
+    from mybot.llm.openai_adapter import _anthropic_to_openai_messages
+
+    messages = [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": [{"type": "text", "text": "hello"}]},
+    ]
+    oai = _anthropic_to_openai_messages("", messages)
+    assert "reasoning_content" not in oai[1]

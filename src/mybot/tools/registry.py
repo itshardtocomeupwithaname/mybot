@@ -31,6 +31,7 @@ from mybot.tools.schemas import RUN_SUBAGENT_TOOL, TOOLS, _SUBAGENT_EXCLUDED_NAM
 from mybot.tools.search import run_glob, run_grep
 from mybot.tools.shell import run_bash
 from mybot.tools.skills import run_list_skills, run_read_skill
+from mybot.tools.tooling import run_list_tools
 from mybot.tools.user_profile import run_read_user_profile, run_update_user_profile
 from mybot.tools.web import run_web_fetch, run_web_search
 
@@ -91,6 +92,7 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
             defaults={"limit": None, "offset": 1, "show_line_numbers": True},
             fixed={"user_root": user_root},
         ),
+        "list_tools": lambda **_kwargs: "Available tools are not initialized yet.",
         "update_user_profile": make(
             run_update_user_profile,
             positional=("old_text", "new_text"),
@@ -238,5 +240,7 @@ def build_tool_registry(
         mcp_tools = mcp_manager.get_tools()
         handlers.update(mcp_handlers)
         tools.extend(mcp_tools)
+
+    handlers["list_tools"] = lambda **_kwargs: run_list_tools(tools)
 
     return handlers, tools

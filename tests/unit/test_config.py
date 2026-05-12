@@ -169,7 +169,7 @@ def test_load_settings_rejects_invalid_web_search_provider(tmp_path: Path):
         config.load_settings(cfg)
 
 
-def test_system_prompt_includes_steering_user_profile_and_mcp(monkeypatch, tmp_path: Path):
+def test_system_prompt_mentions_agent_md_on_demand_and_includes_user_profile_and_mcp(monkeypatch, tmp_path: Path):
     state_dir = tmp_path / "state"
     global_root = tmp_path / ".mybot"
     settings = config.Settings(
@@ -209,7 +209,6 @@ def test_system_prompt_includes_steering_user_profile_and_mcp(monkeypatch, tmp_p
 
     def fake_read(root: Path, name: str) -> str:
         return {
-            "AGENTS.md": "agents text",
             "USER.md": "user prefers concise answers",
         }[name]
 
@@ -218,16 +217,25 @@ def test_system_prompt_includes_steering_user_profile_and_mcp(monkeypatch, tmp_p
 
     system_prompt_text = config.system_prompt(settings, mcp_tools=[{"name": "mcp__demo", "description": "demo tool"}])
 
-    assert "# Steering" in system_prompt_text
+    assert str((tmp_path / "AGENTS.md").resolve()) in system_prompt_text
+    assert "read `AGENTS.md` first if it exists" in system_prompt_text
+    assert "For casual chat or general questions, do not read it unless needed" in system_prompt_text
+    assert "# Steering" not in system_prompt_text
+    assert "agents text" not in system_prompt_text
     assert "# User profile" in system_prompt_text
     assert "user prefers concise answers" in system_prompt_text
     assert str((global_root / "USER.md").resolve()) in system_prompt_text
     assert str(state_dir.resolve() / "history") in system_prompt_text
-    assert "mcp__demo" in system_prompt_text
+    assert "tools prefixed with `mcp__` are provided by external MCP servers" in system_prompt_text
     assert str(tmp_path.resolve()) in system_prompt_text
-    assert "replace_in_file" in system_prompt_text
+    assert "call `list_tools` instead of answering from memory" in system_prompt_text
+    assert "Answer from the `list_tools` result" in system_prompt_text
+    assert "call `list_tools` first" in system_prompt_text
+    assert "Do not claim tools from other environments or generic assistant capabilities" in system_prompt_text
+    assert "| Tool | Role |" not in system_prompt_text
     assert "read_user_profile" in system_prompt_text
     assert "update_user_profile" in system_prompt_text
+    assert "list_tools" in system_prompt_text
     assert "list_skills" in system_prompt_text
     assert "read_skill" in system_prompt_text
     assert "When a task may benefit from a skill" in system_prompt_text

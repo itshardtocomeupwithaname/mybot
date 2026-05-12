@@ -89,12 +89,19 @@ def _anthropic_to_openai_messages(
                     asst_msg["content"] = "\n".join(text_parts)
                 if tool_calls:
                     asst_msg["tool_calls"] = tool_calls
+                reasoning_text = msg.get("reasoning_content")
+                if reasoning_text:
+                    asst_msg["reasoning_content"] = reasoning_text
                 if "content" in asst_msg or "tool_calls" in asst_msg:
                     oai.append(asst_msg)
                 else:
                     log.warning("Skipping empty assistant message during OpenAI conversion")
             elif isinstance(content, str):
-                oai.append({"role": "assistant", "content": content})
+                asst_msg: dict[str, Any] = {"role": "assistant", "content": content}
+                reasoning_text = msg.get("reasoning_content")
+                if reasoning_text:
+                    asst_msg["reasoning_content"] = reasoning_text
+                oai.append(asst_msg)
             else:
                 oai.append({"role": "assistant", "content": str(content)})
         else:
@@ -146,7 +153,8 @@ def _openai_response_to_llm(response: Any) -> LLMResponse:
         input_tokens=getattr(usage_obj, "prompt_tokens", None) if usage_obj is not None else None,
         output_tokens=getattr(usage_obj, "completion_tokens", None) if usage_obj is not None else None,
     )
-    return LLMResponse(content=blocks, stop_reason=stop, usage=usage)
+    reasoning = getattr(msg, "reasoning_content", None) or None
+    return LLMResponse(content=blocks, stop_reason=stop, usage=usage, reasoning_content=reasoning)
 
 
 class _OpenAIStream(LLMStream):
@@ -158,6 +166,7 @@ class _OpenAIStream(LLMStream):
         self._finish_reason: str = "stop"
         self._consumed = False
         self._usage: TokenUsage = TokenUsage()
+        self._reasoning_parts: list[str] = []
 
     @property
     def text_stream(self) -> Iterator[str]:
@@ -179,6 +188,9 @@ class _OpenAIStream(LLMStream):
             if delta and delta.content:
                 self._text_parts.append(delta.content)
                 yield delta.content
+
+            if delta and getattr(delta, "reasoning_content", None):
+                self._reasoning_parts.append(delta.reasoning_content)
 
             if delta and delta.tool_calls:
                 for tc_delta in delta.tool_calls:
@@ -223,7 +235,8 @@ class _OpenAIStream(LLMStream):
             )
 
         stop = "tool_use" if self._finish_reason == "tool_calls" else "end_turn"
-        return LLMResponse(content=blocks, stop_reason=stop, usage=self._usage)
+        reasoning = "".join(self._reasoning_parts) or None
+        return LLMResponse(content=blocks, stop_reason=stop, usage=self._usage, reasoning_content=reasoning)
 
 
 def _extract_openai_usage_fallback(stream_obj: Any) -> TokenUsage | None:

@@ -58,6 +58,7 @@ class LLMResponse:
     content: list[TextBlock | ToolUseBlock]
     stop_reason: str  # "tool_use" | "end_turn"
     usage: TokenUsage = field(default_factory=TokenUsage)
+    reasoning_content: str | None = None
 
     def text(self) -> str:
         """Return concatenated text from all text blocks."""

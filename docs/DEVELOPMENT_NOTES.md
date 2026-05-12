@@ -142,6 +142,274 @@
 
 ---
 
+### provider 偶发返回空 assistant 响应，单轮对话直接失败
+
+- **日期**：2026-05-06
+- **现象**：请求已成功发出，但某些 provider 偶发返回一条空的 assistant 响应；CLI 侧没有正文、也没有工具调用，用户看到的效果通常是本轮直接失败，或像「模型什么都没说」。
+- **背景**：出现在 `agent_loop` 正常请求模型后，返回结果既无文本块、也无 `tool_use` 内容的场景。该问题不是用户输入可稳定复现，更像底层模型或网关偶发异常响应。
+- **原因**：旧逻辑默认认为 provider 只要成功返回 HTTP 响应，就一定会带合法 assistant 内容；但实际接入层偶尔会给出空 `content`，而宿主没有兜底重试机制，导致这一轮直接报错或静默失败。
+- **解决**：
+  1. 在 [`src/mybot/runtime/agent.py`](../src/mybot/runtime/agent.py) 中增加空 assistant 响应重试逻辑。
+  2. 若 `response.content` 为空且并非用户主动中断，则允许按 `_EMPTY_ASSISTANT_RETRY_LIMIT` 进行一次重试。
+  3. 只有在重试后仍为空时，才抛出 `provider returned empty assistant response`，避免把 provider 的偶发空包直接暴露成用户侧失败。
+- **相关文件**：[`src/mybot/runtime/agent.py`](../src/mybot/runtime/agent.py)、[`tests/behavior/test_agent_basic_reply.py`](../tests/behavior/test_agent_basic_reply.py)
+- **备注**：该修复针对的是「provider 返回了空响应」而不是「用户中断」；用户 `Ctrl+C` 的空响应问题见 2026-04-20 那条记录。
+
+---
+
+### 远程模式错误暴露本地 CLI slash 命令，导致帮助信息误导
+
+- **日期**：2026-05-09
+- **现象**：在远程模式下查看 slash 帮助时，用户可能看到 `/plan`、`/build`、`/clear-plan`、`/session`、`/compact` 等命令，但其中不少其实只适用于本地 CLI，会让远程用户误以为这些命令同样可用。
+- **背景**：项目同时支持本地 REPL 与远程服务，两者共用部分 slash 命令格式化逻辑。
+- **原因**：旧的帮助输出没有严格区分运行模式；本地 CLI 才支持的命令被一并展示给远程入口，导致「帮助信息比真实能力更大」。
+- **解决**：
+  1. 在 [`src/mybot/cli/slash_commands.py`](../src/mybot/cli/slash_commands.py) 的 `format_slash_help()` 中按 `mode` 区分输出。
+  2. 仅当 `mode == "cli"` 时展示 `/plan`、`/build`、`/clear-plan`、`/session`、`/compact`、`q/exit/bye` 等本地专属命令。
+  3. 远程模式只保留真正可用的公共命令，避免用户因帮助文案而误操作。
+- **相关文件**：[`src/mybot/cli/slash_commands.py`](../src/mybot/cli/slash_commands.py)、[`tests/unit/test_slash_commands.py`](../tests/unit/test_slash_commands.py)
+- **备注**：这类问题本质上是「产品能力边界未在帮助文本中准确表达」，比实现报错更隐蔽，因为用户通常先相信帮助文案。
+
+---
+
+### 后台进程注册表写在 workspace 内，跨项目或清理仓库时容易丢状态
+
+- **日期**：2026-05-11
+- **现象**：通过 shell 工具启动的后台服务虽然仍在运行，但其注册信息若写在项目工作目录内，可能在切换项目、清理 workspace、或多个项目并行时变得混乱；表现为后台服务「还活着」，但工具侧查不到、日志也不在稳定位置。
+- **背景**：mybot 支持记录后台进程的 PID、命令与日志路径，但这份注册表早期放在 `workdir/services/...` 一类路径下。
+- **原因**：
+  - 工作区目录不是稳定状态目录，会随项目切换、仓库清理、临时目录变化而变化。
+  - 后台进程本质上属于 mybot 的运行时状态，更适合归档到 `state_dir`，而不是业务仓库本身。
+  - 旧路径还会让代码文件和运行时元数据混在一起，增加误删和误提交风险。
+- **解决**：
+  1. 将后台服务注册表迁移到 `state_dir/background/registry.json`。
+  2. 将后台日志目录统一放到 `state_dir/background/logs/`。
+  3. 在 [`src/mybot/tools/bg_registry.py`](../src/mybot/tools/bg_registry.py) 中保留对旧 `workdir/services/registry.json` 的只读兼容加载，避免升级后立刻丢失已登记记录。
+  4. 工具注册与 shell 启动逻辑同步改为使用新的 `state_dir` 位置。
+- **相关文件**：[`src/mybot/tools/bg_registry.py`](../src/mybot/tools/bg_registry.py)、[`src/mybot/tools/shell.py`](../src/mybot/tools/shell.py)、[`src/mybot/tools/registry.py`](../src/mybot/tools/registry.py)
+- **备注**：这次调整的核心不是「后台进程能力增强」，而是把运行状态从业务工作区里剥离出来，降低状态漂移与误清理风险。
+
+---
+
+### skills 仅靠静态提示暴露不全，模型不知道有哪些可用技能
+
+- **日期**：2026-05-12
+- **现象**：即使本地或用户目录里已经存在 skill，模型也可能不知道当前有哪些技能可用、技能来自哪里、该读取哪个文件，导致 skill 体系「实际装了，但模型不会用」。
+- **背景**：项目开始支持从多个位置加载 skill，包括工作区与用户级目录；skill 数量和来源不再固定。
+- **原因**：
+  - 旧设计更偏向静态注入或固定列表，随着 skill 目录变成动态来源后，提示词里那份「可用技能列表」容易过期。
+  - 模型不知道某个 skill 是否存在，也不知道该去读 `SKILL.md` 还是其他资源文件，因此经常退化成「假设有某技能」或完全忽略 skill。
+- **解决**：
+  1. 引入动态 skill 发现机制，由运行时根据当前工作区和用户 skills 目录实时生成可用 skill 摘要。
+  2. 新增显式工具用于列出技能与读取技能资源，让模型不再依赖猜测。
+  3. 对 skill 资源路径做目录逃逸校验，要求资源路径必须是 skill 目录内的相对路径，避免读取越界文件。
+  4. 同步补充用户画像读取和更新工具，形成「长期用户信息」与「可复用技能说明」两条独立但都可被模型主动读取的知识来源。
+- **相关文件**：[`src/mybot/app/skills_loader.py`](../src/mybot/app/skills_loader.py)、[`src/mybot/tools/skills.py`](../src/mybot/tools/skills.py)、[`src/mybot/tools/schemas.py`](../src/mybot/tools/schemas.py)、[`src/mybot/app/config.py`](../src/mybot/app/config.py)
+- **备注**：这条更偏「能力可发现性」问题。不是 skill 功能本身不存在，而是模型缺少一套可靠的发现与读取路径。
+
+---
+
+### `USER.md` 不存在时，跨会话画像维护容易落空
+
+- **日期**：2026-05-12
+- **现象**：系统虽然要求模型维护用户画像，但当全局 `USER.md` 尚未创建时，模型侧第一次读写容易失败，导致「规则里说会记住，实际没有落盘」。
+- **背景**：此前系统提示已要求维护全局用户画像，但文件存在性依赖外部准备。
+- **原因**：长期记忆文件如果不是天然存在，模型第一次尝试维护时就会遇到目标文件缺失；只靠提示词约束不足以保证文件生命周期稳定。
+- **解决**：
+  1. 在 [`src/mybot/tools/user_profile.py`](../src/mybot/tools/user_profile.py) 中增加 `_ensure_user_profile()`。
+  2. 当 `USER.md` 不存在时，从模板目录自动复制初始化，再执行读取或替换。
+  3. 这样既保留了统一格式，也避免首次维护画像时因为文件不存在而失败。
+- **相关文件**：[`src/mybot/tools/user_profile.py`](../src/mybot/tools/user_profile.py)、[`src/mybot/templates/USER.md`](../src/mybot/templates/USER.md)
+
+---
+
+### QQ/远程回复里截图已生成，但消息没有把图片带回去
+
+- **日期**：2026-05-09
+- **现象**：模型成功调用截图相关工具后，远程用户能收到文本回复，但看不到实际截图；表面上像「工具执行成功了，但机器人没把图发出来」。
+- **背景**：问题主要出现在 QQ 等远程 transport。截图可能来自桌面截图工具，也可能来自 Playwright 一类工具；两者在 `tool_result` 中返回路径的格式并不完全一致。
+- **原因**：旧逻辑主要关注 assistant 最后一段文本，没有系统地从工具结果里提取可回传的图片路径。桌面截图通常以 JSON 字段返回 `path` / `abs_path`，而 Playwright 截图可能只在 markdown 文本里给出类似 `./xxx.png` 的链接，导致回复组装层漏掉附件。
+- **解决**：
+  1. 在回复组装逻辑中统一扫描工具结果，提取桌面截图结果中的图片路径。
+  2. 同时兼容从 markdown 链接里识别 Playwright 截图路径，避免只支持单一结果格式。
+  3. 远程 transport 返回消息时显式携带 `image_paths`，让文本与图片一起发出。
+  4. 当截图数量超过单次回传上限时，只回前 N 张，并在文本中补充说明，避免 silently drop。
+- **相关文件**：[`src/mybot/runtime/message_reply.py`](../src/mybot/runtime/message_reply.py)、[`src/mybot/transports/qq.py`](../src/mybot/transports/qq.py)、[`tests/unit/test_message_router.py`](../tests/unit/test_message_router.py)
+
+---
+
+### LLM 遇到 429 限流时，旧逻辑会把整轮任务直接判失败
+
+- **日期**：2026-05-05
+- **现象**：在调用 Anthropic 或 OpenAI 兼容接口时，若短时间内请求较多，provider 返回 **429 rate limit**；旧逻辑会把这一轮直接当作失败，导致用户看到报错，或 eval / agent 执行半途终止。
+- **背景**：这类错误常见于多轮工具调用、批量评测或短时间重复请求。很多场景下限流是暂时性的，稍等几秒后重试即可恢复。
+- **原因**：旧实现缺少面向限流的重试机制，把 429 与普通不可恢复错误同等处理；结果是把 provider 的瞬时节流直接暴露成产品侧失败。
+- **解决**：
+  1. 在 LLM 适配层为 429 增加指数退避重试。
+  2. 同时覆盖 Anthropic 与 OpenAI 两类接入，避免不同 provider 行为不一致。
+  3. 设定最大重试次数，既提高成功率，也避免在持续限流时无限等待。
+  4. eval 相关策略同步减少无效请求，降低触发限流的概率。
+- **相关文件**：[`src/mybot/llm/adapter.py`](../src/mybot/llm/adapter.py)、[`src/mybot/eval/strategies/plan_then_execute.py`](../src/mybot/eval/strategies/plan_then_execute.py)、[`src/mybot/eval/task_types/workspace_task.py`](../src/mybot/eval/task_types/workspace_task.py)
+- **备注**：这条修复的重点不是「永远规避限流」，而是在可恢复的节流场景下把瞬时失败转成自动恢复。
+
+---
+
+### `/init` 分析结果为空时，不能反向覆盖已有 AGENTS.md 有效内容
+
+- **日期**：2026-05-08
+- **现象**：执行 `/init` 或刷新 AGENTS 文档时，如果 LLM 分析结果为空、缺节或结构不完整，旧流程可能仍继续写文件；最坏情况下会把原本可用的 **`AGENTS.md`** 自动块覆盖成更差甚至空的内容。
+- **背景**：AGENTS 初始化与刷新依赖代码扫描和 LLM 分析结果；而分析结果并不总是稳定，有时会出现 `empty`、缺少支持节、或无法可靠解析的情况。
+- **原因**：旧逻辑对「分析失败 / 分析为空」与「分析成功但内容更新」区分不够严格，导致自动刷新步骤在低质量结果下仍可能落盘。
+- **解决**：
+  1. 将 AGENTS 初始化入口统一到 `/init`，收敛逻辑分支，减少不同入口行为漂移。
+  2. 在刷新流程中把 `analysis_empty` 视为**不更新文件**，保留当前 `AGENTS.md`。
+  3. 自动区块更新时继续保留手写的 manual notes，避免自动分析覆盖人工维护内容。
+  4. 只有在分析结果足够完整、可解析时，才写回自动生成区块。
+- **相关文件**：[`src/mybot/app/agents_init.py`](../src/mybot/app/agents_init.py)、[`src/mybot/app/agents_analyzer.py`](../src/mybot/app/agents_analyzer.py)、[`tests/unit/test_agents_init.py`](../tests/unit/test_agents_init.py)
+- **备注**：这类问题的风险不在于「命令报错」，而在于自动化流程悄悄把已有正确文档变坏，因此值得单独记录。
+
+---
+
+### OpenAI 兼容流式返回里的 usage 位置不稳定，token 统计可能缺失
+
+- **日期**：2026-05-05
+- **现象**：同样一轮请求，模型回复文本正常，但 token 使用统计有时为空或不完整；表现为功能没坏，但成本统计、调试信息或 eval 数据不准。
+- **背景**：OpenAI 兼容接口在非流式与流式场景下，`usage` 字段出现的位置并不完全一致；有的在最终 response 上，有的在 stream chunk 上，还有的包在 response wrapper 里。
+- **原因**：旧适配逻辑若只从单一固定位置读取 `usage`，就会在某些 provider / SDK 返回结构下漏掉 token 统计信息。
+- **解决**：
+  1. 在 OpenAI 兼容适配层中优先读取标准位置上的 `usage`。
+  2. 若标准位置缺失，则从 stream chunk 或 response wrapper 中做 fallback 提取。
+  3. 保持「回复内容正常」与「usage 尽可能补全」两条逻辑解耦，避免为统计问题影响主流程。
+- **相关文件**：[`src/mybot/llm/openai_adapter.py`](../src/mybot/llm/openai_adapter.py)、[`tests/unit/test_llm_openai_usage.py`](../tests/unit/test_llm_openai_usage.py)
+- **备注**：这条更偏可观测性与成本核算问题；若不记录，后续很容易误以为是 token 追踪器本身不稳定。
+
+---
+
+### MCP 连接超时时直接取消任务，会与 anyio cancel scope 冲突
+
+- **日期**：2026-04-17
+- **现象**：配置 MCP 后，某些 server 在连接超时路径上不只是简单失败，而是抛出额外的运行时异常；表现上像「明明只是超时，为什么还炸出一串 event loop / cancel scope 错误」。
+- **背景**：问题出现在 MCP 连接管理器为每个 server 设置独立超时时。底层 MCP 客户端内部使用 anyio `TaskGroup` / cancel scope，而宿主侧又希望在超时后尽快放弃等待。
+- **原因**：若直接用 `asyncio.wait_for()` 或类似会主动取消任务的超时机制，超时时会向底层连接协程注入取消；这会与 MCP 内部 anyio 的 cancel scope 语义冲突，进而触发额外的运行时异常，而不只是一个干净的 timeout 状态。
+- **解决**：
+  1. 在 [`src/mybot/remote/mcp_manager.py`](../src/mybot/remote/mcp_manager.py) 的单 server 连接逻辑中，改用 `asyncio.wait()` 实现超时等待。
+  2. `asyncio.wait()` 到时后只停止等待，不主动取消底层任务，避免向 MCP 内部 anyio 结构注入 `CancelledError`。
+  3. 超时 server 仅标记为 `timeout` 并记录 warning，其余 server 继续正常连接，不让单点失败污染整体初始化。
+- **相关文件**：[`src/mybot/remote/mcp_manager.py`](../src/mybot/remote/mcp_manager.py)
+- **备注**：这条的关键教训是，跨 `asyncio` / `anyio` 边界做超时控制时，要区分「停止等待」和「取消底层任务」两件事。
+
+---
+
+### 网络异常会把整段 REPL 直接打崩，用户只能重启进程
+
+- **日期**：2026-04-16
+- **现象**：模型请求若因网络波动、provider 临时异常或其他 `agent_loop` 内错误失败，旧 REPL 可能直接抛异常退出；用户不仅当前这一轮失败，连整个交互进程都被打断，只能重新启动 `mybot`。
+- **背景**：这类问题常见于本地网络不稳定、远端 API 短暂不可用、或工具链路内部抛出运行时异常时。
+- **原因**：旧 REPL 在主输入循环里直接调用 `agent_loop(...)`，但缺少对通用异常的边界保护；一旦异常冒泡到最外层，整个会话循环就会终止。
+- **解决**：
+  1. 在 [`src/mybot/cli/commands.py`](../src/mybot/cli/commands.py) 的主 REPL 循环中，为 `agent_loop(...)` 增加通用 `except Exception` 保护。
+  2. 终端只提示 `Agent error (...)`，保留当前 REPL 进程，允许用户直接重试或开启新会话。
+  3. 若本轮用户消息刚 append 进历史但 agent 失败，则把这条尾部 user message 回滚，避免把一次失败请求残留到会话历史里。
+  4. 同时记录 warning 日志，便于后续定位真实异常，而不把整个恢复成本转嫁给用户。
+- **相关文件**：[`src/mybot/cli/commands.py`](../src/mybot/cli/commands.py)
+- **备注**：这条修复的重点是把「单轮失败」降级为「可恢复错误」，而不是承诺所有网络异常都能自动重试成功。
+
+---
+
+### provider 不支持 `count_tokens` 时，压缩逻辑若无回退会失去上下文预算依据
+
+- **日期**：2026-04-03
+- **现象**：某些 provider 或代理接口不支持 `count_tokens`，或者直接返回 404 / 异常；若宿主完全依赖官方计数接口，就无法估算当前上下文大小，进而影响压缩阈值判断、日志观测与后续请求预算控制。
+- **背景**：mybot 会在会话压缩与请求准备阶段统计输入 token 数，但不同 provider 对 token counting endpoint 的支持并不一致。
+- **原因**：旧实现把 `count_tokens` 视为理所当然可用；一旦 provider 不支持，统计链路就直接中断，没有降级方案。
+- **解决**：
+  1. 在 [`src/mybot/compaction/estimate.py`](../src/mybot/compaction/estimate.py) 中优先调用 `LLMClient.count_tokens()`。
+  2. 若返回 `None`，或调用过程中抛出异常，则自动回退到本地粗略估算。
+  3. 估算策略按字符近似：英文约 4 字符 / token，中文约 1.5 字符 / token，并把 `system`、`tools` 与 `messages` 一并纳入估算。
+  4. 日志中区分 `input_tokens (api)` 与 `input_tokens (estimate)`，让调用方知道当前数字来自官方接口还是降级估算。
+- **相关文件**：[`src/mybot/compaction/estimate.py`](../src/mybot/compaction/estimate.py)、[`tests/unit/test_compaction_estimate.py`](../tests/unit/test_compaction_estimate.py)
+- **备注**：本地估算不是为了追求计费级精度，而是为了在 provider 能力不完整时，仍保留一个足够可用的上下文预算信号。
+
+---
+
+### plan mode 生成草案时没有 thinking 状态，交互体验像卡住
+
+- **日期**：2026-05-02
+- **现象**：进入 plan mode 后让模型生成计划草案时，终端在请求发出后长时间没有任何可见反馈；即使底层其实仍在正常等待模型返回，用户主观体验也很像「卡住」或「没开始工作」。
+- **背景**：普通 build 模式下，agent 主循环已有 `mybot is thinking...` 状态提示；但 plan mode 的草案生成走了另一套入口，交互反馈没有完全对齐。
+- **原因**：plan mode 与常规 agent loop 的 UI 路径分离，旧实现只关注计划文本生成本身，没有把 loading / thinking 指示一并补上，导致两种模式的等待体验不一致。
+- **解决**：
+  1. 在 plan mode 生成草案的 CLI 路径中补上与主 agent 一致的 `console.status("mybot is thinking...")`。
+  2. 在成功、失败与中断路径上统一关闭 thinking 状态，避免残留 spinner。
+  3. 保持 plan mode 与 build mode 的交互反馈一致，减少用户误判为卡死的情况。
+- **相关文件**：[`src/mybot/cli/plan_handlers.py`](../src/mybot/cli/plan_handlers.py)、[`tests/unit/test_plan_mode_status.py`](../tests/unit/test_plan_mode_status.py)
+- **备注**：这条更偏交互体验问题，但在命令行代理里很重要，因为用户通常先根据「有没有反馈」判断程序是否还活着。
+
+---
+
+### 远程 slash 命令在移动端文本格式下容易识别失败
+
+- **日期**：2026-05-09
+- **现象**：同样是输入 `/status`、`/help` 这类远程 slash 命令，在移动端或 IM 平台转发后，机器人有时识别不到；用户看起来明明发的是命令，但系统却把它当普通聊天文本处理。
+- **背景**：远程命令并不像本地 CLI 那样来自干净的终端输入。QQ / 移动端文本里可能混入全角斜杠、零宽字符、尾随空白、换行，或大小写差异。
+- **原因**：若命令提取逻辑只按「首字符必须是标准 `/`，且整串完全匹配」这种理想输入判断，就会被移动端注入的格式噪音干扰，导致本来合法的命令落不到 slash 路径。
+- **解决**：
+  1. 在远程命令解析前先做标准化：把全角 `／` 归一成 `/`，移除零宽字符，裁剪多余空白与换行。
+  2. 命令名统一转小写，兼容 `/HELP` 之类输入。
+  3. 只接受明确支持的远程命令，对 `/init-agents`、`/refresh-agents`、未知命令或「帮我解释 /status」这类自然语言引用保持拒绝，避免误触发。
+- **相关文件**：[`src/mybot/runtime/remote_commands.py`](../src/mybot/runtime/remote_commands.py)、[`src/mybot/runtime/message_router.py`](../src/mybot/runtime/message_router.py)、[`tests/unit/test_message_router.py`](../tests/unit/test_message_router.py)
+- **备注**：这类兼容问题往往不出现在本地开发终端，而是在真实移动端输入链路里暴露出来，因此很适合记录进排障笔记。
+
+---
+
+### 系统提示词过重，轻消息也带大量无关上下文导致 token 浪费
+
+- **日期**：2026-05-13
+- **现象**：用户仅发送一句 `hi`，input token 就达到 `10.1k`，成本约 `$0.03`；即使不涉及任何代码或项目任务，系统提示词中也包含了完整的项目说明文档、工具枚举表和用户画像模板。
+- **背景**：mybot 的 `system_prompt()` 在每轮请求中都会将 `AGENTS.md` 全文、一张包含 20+ 工具的 Markdown 表格、以及默认 `USER.md` 模板拼入 system prompt。
+- **原因**：
+  - `AGENTS.md` 全文通过 `_steering_block()` 直接注入 system prompt，即使当前对话只是闲聊。
+  - 工具信息在 API 层已通过 `tools=` 参数完整传给模型，prompt 里那张长表属于重复描述，额外消耗约 2k-4k token。
+  - 默认 `USER.md` 模板内容为空壳，但仍被整段注入。
+  - 三者叠加使得每次请求的固定开销远超实际需要。
+- **解决**（分三步）：
+  1. **`AGENTS.md` 改为按需读取**：移除 `_steering_block()` 全文注入，在 system prompt 中仅保留一条短规则，说明 `AGENTS.md` 的路径和读取时机（涉及代码、调试、测试、构建、仓库约定时先读，闲聊不读）。
+  2. **删除长工具表，改为短工具策略**：移除 `_builtin_tool_rows` / `_tools_table` 整张 Markdown 表，替换为 6-8 行工具使用策略，保留关键偏好（`glob`/`grep` 优先搜索、`apply_patch` 优先编辑等）。
+  3. **新增 `list_tools` 工具**：在 `tools/schemas.py` 中声明 `list_tools` schema，在 `tools/tooling.py` 中实现，在 `tools/registry.py` 中接入；返回当前 session 实际注册的工具列表（含 builtin 和 MCP），prompt 中要求模型在用户询问工具时优先调用 `list_tools` 而非凭记忆回答。
+- **效果**：
+  - `hi` 的 input token 从 `10.1k` 降至 `6.3k`。
+  - 项目类任务因 `AGENTS.md` 按需读取，减少无效注入。
+  - 工具列表回答更准确，不再混入外层环境工具（如 `image_gen`、`multi_tool_use.parallel`）。
+- **相关文件**：[`src/mybot/app/prompt.py`](../src/mybot/app/prompt.py)、[`src/mybot/tools/schemas.py`](../src/mybot/tools/schemas.py)、[`src/mybot/tools/tooling.py`](../src/mybot/tools/tooling.py)、[`src/mybot/tools/registry.py`](../src/mybot/tools/registry.py)
+- **备注**：工具幻觉无法 100% 根治（LLM 自然语言生成仍可能口嗨），但通过 `list_tools` 真实查询 + prompt 约束可显著降低概率。
+
+---
+
+### DeepSeek / 小米推理模型返回 `reasoning_content` 未回传导致 400
+
+- **日期**：2026-05-13
+- **现象**：使用 DeepSeek 或小米等支持 thinking mode 的模型时，第一轮对话正常，第二轮开始偶发报错：`The reasoning_content in the thinking mode must be passed back to the API`，HTTP 400。GPT-5.5 等模型不受影响。
+- **背景**：mybot 的 OpenAI 兼容适配层只处理了 `content` 和 `tool_calls`，没有处理 `reasoning_content` 字段。
+- **原因**：
+  - DeepSeek / 小米的推理模型在 assistant 响应中会返回 `reasoning_content` 字段，表示模型的思考过程。
+  - API 要求后续请求必须把 `reasoning_content` 原样传回。
+  - 旧 adapter 在三个环节都丢失了该字段：
+    1. `_openai_response_to_llm()` 只提取 `msg.content` 和 `msg.tool_calls`，丢弃 `msg.reasoning_content`。
+    2. `_OpenAIStream.text_stream` 只收集 `delta.content`，不收集 `delta.reasoning_content`。
+    3. `_anthropic_to_openai_messages()` 回传 assistant 消息时没有 `reasoning_content` 字段。
+  - 结果：第 1 轮收到的 `reasoning_content` 被丢掉 → 存入 session 时没有 → 第 2 轮回传时缺失 → API 拒绝。
+  - GPT 模型不返回 `reasoning_content`，所以不受影响。
+- **解决**：
+  1. **`LLMResponse` 新增可选字段**：`reasoning_content: str | None = None`，默认不影响任何现有代码。
+  2. **非流式接收**：在 `_openai_response_to_llm()` 中从 `msg.reasoning_content` 提取思考内容，传入 `LLMResponse`。
+  3. **流式接收**：在 `_OpenAIStream.__init__` 中初始化 `_reasoning_parts`，在 `text_stream` 中收集 `delta.reasoning_content`，在 `get_final_response()` 中拼接后传入 `LLMResponse`。
+  4. **session 存储**：在 `agent.py` 和 `subagent.py` 中，存 assistant 消息时检查 `response.reasoning_content`，非空则写入消息 dict。
+  5. **回传**：在 `_anthropic_to_openai_messages()` 中，检查 assistant 消息的 `reasoning_content`，非空则加入 OpenAI assistant message。
+- **相关文件**：[`src/mybot/llm/adapter.py`](../src/mybot/llm/adapter.py)、[`src/mybot/llm/openai_adapter.py`](../src/mybot/llm/openai_adapter.py)、[`src/mybot/runtime/agent.py`](../src/mybot/runtime/agent.py)、[`src/mybot/runtime/subagent.py`](../src/mybot/runtime/subagent.py)、[`tests/unit/test_llm_openai_usage.py`](../tests/unit/test_llm_openai_usage.py)
+- **备注**：对 GPT 和 Anthropic 模型零影响——GPT 不返回 `reasoning_content`，Anthropic 走独立适配层不经过 `_anthropic_to_openai_messages()`。
+
+---
+
 ### 模板（复制后填写）
 
 - **日期**：

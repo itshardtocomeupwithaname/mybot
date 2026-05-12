@@ -79,7 +79,10 @@ def agent_loop(
             tracker.add(response.usage)
         if response.content:
             empty_response_retries = 0
-            messages.append({"role": "assistant", "content": [b.to_dict() for b in response.content]})
+            assistant_msg = {"role": "assistant", "content": [b.to_dict() for b in response.content]}
+            if response.reasoning_content:
+                assistant_msg["reasoning_content"] = response.reasoning_content
+            messages.append(assistant_msg)
         elif not interrupted:
             if empty_response_retries < _EMPTY_ASSISTANT_RETRY_LIMIT:
                 empty_response_retries += 1

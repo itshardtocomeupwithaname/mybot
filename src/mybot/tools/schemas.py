@@ -16,6 +16,14 @@ _SUBAGENT_EXCLUDED_NAMES = frozenset(
 
 TOOLS: list[dict[str, Any]] = [
     {
+        "name": "list_tools",
+        "description": "List the tools currently available in this mybot session. Call this when the user asks what tools are available or when tool availability is uncertain.",
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
+    {
         "name": "bash",
         "description": "Run a shell command. Set background=true for long-running processes (dev servers, watchers) — returns immediately with PID and log path.",
         "input_schema": {

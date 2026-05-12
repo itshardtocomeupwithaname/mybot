@@ -60,9 +60,10 @@ class SubagentManager:
                 tools=self._child_tools,
                 max_tokens=65536,
             )
-            sub_messages.append(
-                {"role": "assistant", "content": [b.to_dict() for b in response.content]}
-            )
+            assistant_msg = {"role": "assistant", "content": [b.to_dict() for b in response.content]}
+            if response.reasoning_content:
+                assistant_msg["reasoning_content"] = response.reasoning_content
+            sub_messages.append(assistant_msg)
             if response.stop_reason != "tool_use":
                 break
 

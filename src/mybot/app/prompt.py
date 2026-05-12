@@ -1,4 +1,4 @@
-"""System prompt construction: identity, platform policy, steering, tools, guidelines."""
+"""System prompt construction: identity and workspace guidance."""
 
 from __future__ import annotations
 
@@ -14,16 +14,6 @@ if TYPE_CHECKING:
     from mybot.app.config import Settings
 
 log = logging.getLogger(__name__)
-
-
-def _steering_block(workdir: Path) -> str:
-    """Load project steering from AGENTS.md."""
-    text = read_steering_file(workdir, "AGENTS.md").strip()
-    if not text:
-        return ""
-    return "# Steering\n\n" + text
-
-
 def _user_profile_block(user_root: Path) -> str:
     """Read USER.md from user state root; return empty string if missing."""
     text = read_steering_file(user_root, "USER.md").strip()
@@ -73,47 +63,11 @@ def system_prompt(settings: Settings, mcp_tools: list[dict] | None = None) -> st
 - You are on a POSIX-like system; prefer UTF-8 and common shell tools when helpful.
 - When file tools are simpler or more reliable than shell one-liners, use them to avoid quoting issues."""
 
-    _builtin_tool_rows = [
-        ("`bash`", "Run shell commands; set background=true for long-running processes (dev servers, watchers)"),
-        ("`read_file`", "Read a file with optional line window and line numbers"),
-        ("`write_file`", "Create or overwrite a file"),
-        ("`replace_in_file`", "Replace exact text in a file with strict match-count checks"),
-        ("`read_user_profile`", "Read the global USER.md profile, creating it from the template if missing"),
-        ("`update_user_profile`", "Update the global USER.md profile with strict exact-text replacement"),
-        ("`list_skills`", "List currently available project and user skills"),
-        ("`read_skill`", "Read a project or user skill resource by skill name"),
-        ("`apply_patch`", "Apply precise Add/Delete/Update file patches under the workspace"),
-        ("`glob`", "Match file paths by glob pattern under a workspace subdirectory"),
-        ("`grep`", "Search file contents by regex with include/exclude filters and optional context"),
-        ("`web_search`", "Keyword web search (Tavily when configured, otherwise ddgs; titles, snippets, links)"),
-        ("`web_fetch`", "Fetch http(s) URL body as readable text"),
-        ("`open_app`", "Launch a local desktop application on the host machine"),
-        ("`open_url`", "Open a URL in the default browser on the host machine"),
-        ("`list_windows`", "List visible desktop windows on the host machine"),
-        ("`focus_window`", "Bring a desktop window to the foreground"),
-        ("`type_text`", "Type or paste text into the currently focused desktop window"),
-        ("`press_keys`", "Press a hotkey or key sequence in the currently focused desktop window"),
-        ("`scroll`", "Scroll the active desktop window"),
-        ("`screenshot`", "Capture a screenshot on the host machine and save it under the workspace"),
-        ("`crop_screenshot`", "Crop a saved screenshot to a smaller region for focused OCR or verification"),
-        ("`ocr_screenshot`", "Run OCR on a saved screenshot and return text blocks with coordinates"),
-        ("`locate_text`", "Find text in a saved screenshot and return matching coordinates"),
-        ("`click_text`", "Find text in a saved screenshot and click the matched location"),
-        ("`run_subagent`", "Delegate a **self-contained** sub-task to a worker with **fresh context** (no parent chat); same workspace tools except `compact` and nested `run_subagent`; returns a **text summary** only (extra API cost—use sparingly)"),
-        ("`compact`", "Ask the host to compact conversation history (host-defined behavior)"),
-    ]
-    _all_tool_rows = list(_builtin_tool_rows)
     _mcp_guidelines = ""
     if mcp_tools:
-        for t in mcp_tools:
-            name = t.get("name", "unknown")
-            desc = t.get("description", "").split("\n")[0]
-            _all_tool_rows.append((f"`{name}`", desc))
         _mcp_guidelines = """\n- **MCP tools**: tools prefixed with `mcp__` are provided by external MCP servers. If an MCP tool returns an error (e.g. server disconnected), inform the user and suggest checking `/mcp` status; do not retry blindly."""
 
-    _tools_table = "| Tool | Role |\n|------|------|\n"
-    for tname, trole in _all_tool_rows:
-        _tools_table += f"| {tname} | {trole} |\n"
+    agents_md_path = (settings.workdir / "AGENTS.md").resolve()
 
     identity = f"""# mybot
 
@@ -130,11 +84,11 @@ Path: `{workspace}`
 - Relative paths for **read_file**, **write_file**, **replace_in_file**, and **apply_patch** resolve under this directory; path traversal (e.g. `..`) is rejected by the host.
 - **bash** runs with this directory as its current working directory (cwd).
 - Long-term consolidated summaries are appended under `{history_dir}` (per-session ``*.md``). The active thread remains in session storage; the model receives a rolling summary prefix plus the recent verbatim tail.
+- Project guidance may exist at `{agents_md_path}`. When the task involves code changes, debugging, tests, builds, repository conventions, architecture, or other project-specific behavior, read `AGENTS.md` first if it exists. For casual chat or general questions, do not read it unless needed.
 
-## Tools
-{_tools_table}
 ## Guidelines
 - Before tool calls you may state intent briefly; **do not** invent or assert tool results before you receive them.
+- **Tool awareness**: when the user asks what tools are available, call `list_tools` instead of answering from memory. Answer from the `list_tools` result, keep important tool names, and do not add capabilities that are not present in that output. If a task depends on a specific tool and you are not sure it is available in this session, call `list_tools` first. Do not claim tools from other environments or generic assistant capabilities.
 - **Match the task type**: for software engineering tasks, follow the coding workflow below. For everyday questions or remote mobile chat, answer directly and concisely without forcing a code/project workflow.
 - **Coding task workflow**: for code changes, first understand the request, locate relevant files with `glob`/`grep`, read the necessary context, make a short plan for non-trivial work, edit with `apply_patch` or `replace_in_file`, inspect the resulting diff with `bash git diff`, run the most relevant tests/build/checks, and iterate on failures before declaring completion.
 - **Edit precisely**: prefer `apply_patch` for code edits because it makes localized, reviewable changes. Use `replace_in_file` for simple exact replacements. Use `write_file` mainly for new files or full-file generation where overwriting is intended.
@@ -159,9 +113,6 @@ Path: `{workspace}`
         identity.strip(),
         platform_policy.strip(),
     ]
-    steering = _steering_block(settings.workdir)
-    if steering:
-        parts.append(steering)
     user_profile = _user_profile_block(global_state_dir())
     if user_profile:
         parts.append(user_profile)
