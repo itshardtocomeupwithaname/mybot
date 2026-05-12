@@ -29,6 +29,10 @@ def test_build_tool_registry_includes_subagent_and_compact(monkeypatch, settings
 
     assert "compact" in handlers
     assert "apply_patch" in handlers
+    assert "read_user_profile" in handlers
+    assert "update_user_profile" in handlers
+    assert "list_skills" in handlers
+    assert "read_skill" in handlers
     assert "run_subagent" in handlers
     assert "screenshot" in handlers
     assert "ocr_screenshot" in handlers
@@ -40,6 +44,10 @@ def test_build_tool_registry_includes_subagent_and_compact(monkeypatch, settings
     assert handlers["run_subagent"](task="scan") == "subagent:scan"
     assert any(tool["name"] == "run_subagent" for tool in tools)
     assert any(tool["name"] == "apply_patch" for tool in tools)
+    assert any(tool["name"] == "read_user_profile" for tool in tools)
+    assert any(tool["name"] == "update_user_profile" for tool in tools)
+    assert any(tool["name"] == "list_skills" for tool in tools)
+    assert any(tool["name"] == "read_skill" for tool in tools)
     assert any(tool["name"] == "screenshot" for tool in tools)
     assert any(tool["name"] == "ocr_screenshot" for tool in tools)
     assert any(tool["name"] == "click_text" for tool in tools)
@@ -50,6 +58,10 @@ def test_build_tool_registry_includes_subagent_and_compact(monkeypatch, settings
     child_tool_names = [tool["name"] for tool in DummySubagentManager.last_init["child_tools"]]
     assert "compact" not in child_tool_names
     assert "run_subagent" not in child_tool_names
+    assert "read_user_profile" not in child_tool_names
+    assert "update_user_profile" not in child_tool_names
+    assert "list_skills" in child_tool_names
+    assert "read_skill" in child_tool_names
     result = handlers["bash"](command='python -c "print(1)"')
     assert "1" in result
 

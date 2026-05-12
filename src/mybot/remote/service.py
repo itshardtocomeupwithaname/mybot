@@ -4,14 +4,14 @@ from dataclasses import replace
 import logging
 from pathlib import Path
 
-from mybot.app.config import ensure_config_file, load_settings, state_dir
+from mybot.app.config import ensure_config_file, load_settings, state_dir, user_skills_dir
 from mybot.llm.client import create_llm_client
 from mybot.app.logging_setup import setup_logging
 from mybot.remote.mcp_manager import MCPManager
 from mybot.runtime.message_dispatcher import MessageDispatcher
 from mybot.runtime.message_router import MessageRouter
 from mybot.sessions import SessionManager
-from mybot.app.skills_loader import sync_bundled_into_workspace
+from mybot.app.skills_loader import sync_bundled_into_user_skills
 from mybot.app.steering_sync import sync_steering_templates
 from mybot.tools.definitions import build_tool_registry
 from mybot.transports.qq import QQTransport
@@ -72,7 +72,7 @@ def run_service(config_path: Path) -> None:
     settings.workdir.mkdir(parents=True, exist_ok=True)
     settings.state_dir.mkdir(parents=True, exist_ok=True)
     sync_steering_templates(settings.workdir, state_dir())
-    sync_bundled_into_workspace(settings.workdir)
+    sync_bundled_into_user_skills(user_skills_dir())
     setup_logging(settings.log_level, log_file=settings.log_file)
 
     qq_cfg = _normalized_qq_config(settings)

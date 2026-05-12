@@ -27,13 +27,14 @@ from mybot.app.config import (
     load_settings,
     state_dir,
     system_prompt,
+    user_skills_dir,
 )
 from mybot.app.doctor import format_doctor_report, run_doctor
 from mybot.llm.client import create_llm_client
 from mybot.app.logging_setup import setup_logging
 from mybot.remote.mcp_manager import MCPManager
 from mybot.remote.service import run_service
-from mybot.app.skills_loader import sync_bundled_into_workspace
+from mybot.app.skills_loader import sync_bundled_into_user_skills
 from mybot.cli.slash_commands import format_slash_help, format_status
 from mybot.app.steering_sync import sync_steering_templates
 from mybot.sessions import (
@@ -232,7 +233,7 @@ def _run_repl(cfg_path: Path) -> None:
     settings.workdir.mkdir(parents=True, exist_ok=True)
     settings.state_dir.mkdir(parents=True, exist_ok=True)
     sync_steering_templates(settings.workdir, state_dir())
-    sync_bundled_into_workspace(settings.workdir)
+    sync_bundled_into_user_skills(user_skills_dir())
     setup_logging(settings.log_level, log_file=settings.log_file)
     log.info("workdir=%s", settings.workdir)
     log.info("state_dir=%s", settings.state_dir)

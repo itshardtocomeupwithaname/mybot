@@ -8,7 +8,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mybot.app.skills_loader import build_skills_summary
 from mybot.app.steering_sync import read_steering_file
 
 if TYPE_CHECKING:
@@ -41,7 +40,7 @@ Path: `{path}`
 
 When present earlier in this prompt, the **User profile** block is the contents of this file. Treat `USER.md` as the user's **long-term** preferences and context.
 
-**Keep it accurate over time:** when the user's messages establish or change **durable** facts—name, languages, communication style, response length, tech stack, role/projects, standing rules—**update `USER.md`** with `read_file` then `replace_in_file` (or `write_file` if the file is missing).
+**Keep it accurate over time:** when the user's messages establish or change **durable** facts—name, languages, communication style, response length, tech stack, role/projects, standing rules—**update `USER.md`** with `read_user_profile` then `update_user_profile`. The normal workspace file tools cannot access this global profile; use only these dedicated profile tools for it.
 
 - Prefer **small, precise edits** that keep existing headings and structure; avoid rewriting the entire file unless it is nearly empty or the user asks.
 - Record only what should **persist across sessions**; skip one-off task details and ephemeral chat.
@@ -79,6 +78,10 @@ def system_prompt(settings: Settings, mcp_tools: list[dict] | None = None) -> st
         ("`read_file`", "Read a file with optional line window and line numbers"),
         ("`write_file`", "Create or overwrite a file"),
         ("`replace_in_file`", "Replace exact text in a file with strict match-count checks"),
+        ("`read_user_profile`", "Read the global USER.md profile, creating it from the template if missing"),
+        ("`update_user_profile`", "Update the global USER.md profile with strict exact-text replacement"),
+        ("`list_skills`", "List currently available project and user skills"),
+        ("`read_skill`", "Read a project or user skill resource by skill name"),
         ("`apply_patch`", "Apply precise Add/Delete/Update file patches under the workspace"),
         ("`glob`", "Match file paths by glob pattern under a workspace subdirectory"),
         ("`grep`", "Search file contents by regex with include/exclude filters and optional context"),
@@ -163,19 +166,18 @@ Path: `{workspace}`
     if user_profile:
         parts.append(user_profile)
     parts.append(_user_profile_maintain_block(global_state_dir()))
+    parts.append(
+        """# Skills
 
-    skills_summary = build_skills_summary(settings.workdir)
-    if skills_summary:
-        parts.append(
-            f"""# Skills
+Skills are optional capabilities stored in project and user skill directories.
 
-The following skills extend your capabilities. To use a skill, read its SKILL.md file using the read_file tool.
-Skills with available="false" need dependencies installed first - you can try installing them with apt/brew.
-
-{skills_summary}"""
-        )
-        log.info("skills:\n%s", skills_summary)
-    else:
-        log.debug("skills: (none)")
+- When a task may benefit from a skill and you are not certain which skills are available, call `list_skills` before proceeding.
+- To use a skill, call `read_skill` with the skill name.
+- Skills resolve from project skills first, then user skills.
+- When the user asks to download or install a skill without specifying scope, install it to the user skill directory (`~/.mybot/skills`).
+- Install to the project skill directory (`<workspace>/skills`) only when the user explicitly asks for a project/workspace skill or says it should be committed/shared with the project.
+- After installing or removing a skill, call `list_skills` to refresh your view before using skills.
+- If a skill is marked `available="false"`, check its requirements before using it."""
+    )
     log.info("system_prompt: %s", parts)
     return "\n\n---\n\n".join(parts)

@@ -1,13 +1,21 @@
-"""Discover bundled and workspace skills; XML summary for system prompt; sync bundled into workdir."""
+"""Discover user and workspace skills; XML summary for system prompt."""
 
 from __future__ import annotations
 
 import re
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 
 SKILL_FILENAME = "SKILL.md"
 BUNDLED_SKILLS_DIR = Path(__file__).resolve().parent.parent / "bundled_skills"
+
+
+@dataclass(frozen=True)
+class SkillEntry:
+    name: str
+    path: Path
+    source: str
 
 
 def _escape_xml(s: str) -> str:
@@ -94,26 +102,24 @@ def _scan_skill_dirs(root: Path) -> dict[str, Path]:
     return out  # 返回技能名到路径的映射
 
 
-def list_skill_entries(workdir: Path) -> list[tuple[str, Path]]:
+def list_skill_entries(workdir: Path) -> list[SkillEntry]:
     """
-    Merged skill name -> skill directory.
-    Workspace ``workdir/skills/<name>`` overrides bundled with the same name.
-    合并技能名称到技能目录的映射。
-    工作区 ``workdir/skills/<name>`` 会覆盖同名的内置技能。
+    Merged skill entries from user and workspace directories.
+    Workspace ``workdir/skills/<name>`` overrides user ``~/.mybot/skills/<name>``.
     """
-    ws_root = workdir / "skills"  # 工作区技能根目录
-    bundled = _scan_skill_dirs(BUNDLED_SKILLS_DIR)  # 扫描内置（捆绑）技能目录，返回 {技能名: 路径}
-    local = _scan_skill_dirs(ws_root)  # 扫描工作区本地技能目录，返回 {技能名: 路径}
-    names = sorted(set(bundled) | set(local), key=str.lower)  # 合并所有技能名称，去重并按名称排序（忽略大小写）
-    result: list[tuple[str, Path]] = []
+    from mybot.app.config import user_skills_dir
+
+    ws_root = workdir / "skills"
+    user = _scan_skill_dirs(user_skills_dir())
+    local = _scan_skill_dirs(ws_root)
+    names = sorted(set(user) | set(local), key=str.lower)
+    result: list[SkillEntry] = []
     for name in names:
         if name in local:
-            # 如果本地(workdir)有该技能名，则优先使用本地技能
-            result.append((name, local[name]))
-        elif name in bundled:
-            # 否则使用内置捆绑的技能
-            result.append((name, bundled[name]))
-    return result  # 返回 [(技能名, 路径)] 的列表
+            result.append(SkillEntry(name=name, path=local[name], source="workspace"))
+        elif name in user:
+            result.append(SkillEntry(name=name, path=user[name], source="user"))
+    return result
 
 
 def build_skills_summary(workdir: Path) -> str:
@@ -121,26 +127,26 @@ def build_skills_summary(workdir: Path) -> str:
     生成拼进 system prompt 的「技能索引」XML 字符串。
 
     作用：
-      - 让模型在上下文中看到有哪些技能、一句摘要、是否可用，以及用 read_file 读哪个路径。
-      - 不写整份 SKILL 正文，避免撑爆 token；正文由模型按需 read_file。
+      - 让模型在上下文中看到有哪些技能、一句摘要、是否可用，以及用 read_skill 读取。
+      - 不写整份 SKILL 正文，避免撑爆 token；正文由模型按需 read_skill。
 
     每个 <skill> 含义：
-      - ``<name>``：技能目录名（与 ``workdir/skills/<name>`` 对应）。
+      - ``<name>``：技能目录名。
       - ``<description>``：来自 SKILL.md 的 frontmatter ``description:`` 或正文首行（已 XML 转义）。
-      - ``<location>``：**固定**为相对工作区的 ``skills/<name>/SKILL.md``（与 bash/read_file 沙箱一致）。
+      - ``<read_with>``：固定为 ``read_skill``。
       - ``available``：frontmatter 中 ``requires_bins`` 所列 CLI 是否均在 PATH 中；否则为 false，
         配合提示词里 apt/brew 的说明。
+      - ``source``：``workspace`` 或 ``user``。
 
     返回：多行 XML；若无任何有效技能（或全部读盘失败）则返回空串。
     """
-    # 已合并工作区 + 内置来源，同名以工作区为准；每项是 (技能名, 实际磁盘上的技能目录)
     entries = list_skill_entries(workdir)
     if not entries:
         return ""
 
     lines = ["<skills>"]
-    for name, skill_dir in entries:
-        path = skill_dir / SKILL_FILENAME
+    for entry in entries:
+        path = entry.path / SKILL_FILENAME
         try:
             raw = path.read_text(encoding="utf-8")
         except OSError:
@@ -150,13 +156,11 @@ def build_skills_summary(workdir: Path) -> str:
         # 描述与 requires_bins 均来自 frontmatter + 正文；再放入 XML 需转义 & < >
         desc = _escape_xml(_description_from_skill(raw))
         available = _requires_bins_satisfied(meta)
-        # 统一写沙箱相对路径，便于模型直接传给 read_file（与工作区根一致）
-        loc = f"skills/{name}/SKILL.md"
 
-        lines.append(f'  <skill available="{str(available).lower()}">')
-        lines.append(f"    <name>{_escape_xml(name)}</name>")
+        lines.append(f'  <skill source="{entry.source}" available="{str(available).lower()}">')
+        lines.append(f"    <name>{_escape_xml(entry.name)}</name>")
         lines.append(f"    <description>{desc}</description>")
-        lines.append(f"    <location>{_escape_xml(loc)}</location>")
+        lines.append("    <read_with>read_skill</read_with>")
         lines.append("  </skill>")
     lines.append("</skills>")
 
@@ -164,6 +168,23 @@ def build_skills_summary(workdir: Path) -> str:
     if len(lines) <= 2:
         return ""
     return "\n".join(lines)
+
+
+def sync_bundled_into_user_skills(user_skills_root: Path) -> None:
+    """Copy bundled skills into the user skill root only when it has no valid skills."""
+    if not BUNDLED_SKILLS_DIR.is_dir():
+        return
+    user_skills_root = user_skills_root.resolve()
+    if _scan_skill_dirs(user_skills_root):
+        return
+    user_skills_root.mkdir(parents=True, exist_ok=True)
+    for src in sorted(BUNDLED_SKILLS_DIR.iterdir(), key=lambda x: x.name.lower()):
+        if not src.is_dir() or not (src / SKILL_FILENAME).is_file():
+            continue
+        dest = user_skills_root / src.name
+        if dest.exists():
+            continue
+        shutil.copytree(src, dest)
 
 
 def sync_bundled_into_workspace(workdir: Path) -> None:

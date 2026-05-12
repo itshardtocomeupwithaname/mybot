@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from mybot.app.config import Settings
+from mybot.app.config import Settings, state_dir as global_state_dir
 from mybot.llm.adapter import LLMClient
 from mybot.runtime.subagent import SubagentManager
 from mybot.tools.desktop.api import (
@@ -30,6 +30,8 @@ from mybot.tools.patch import run_apply_patch
 from mybot.tools.schemas import RUN_SUBAGENT_TOOL, TOOLS, _SUBAGENT_EXCLUDED_NAMES
 from mybot.tools.search import run_glob, run_grep
 from mybot.tools.shell import run_bash
+from mybot.tools.skills import run_list_skills, run_read_skill
+from mybot.tools.user_profile import run_read_user_profile, run_update_user_profile
 from mybot.tools.web import run_web_fetch, run_web_search
 
 ToolHandlers = dict[str, Callable[..., str]]
@@ -73,6 +75,7 @@ def _make_handler_factory(settings: Settings) -> Callable[..., Callable[..., str
 
 def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
     make = _make_handler_factory(settings)
+    user_root = global_state_dir()
     return {
         "bash": make(run_bash, positional=("command",), defaults={"background": False, "name": None}, workdir_position="last"),
         "read_file": make(run_read, positional=("path",), defaults={"limit": None, "offset": 1, "show_line_numbers": True}, workdir_position="last"),
@@ -81,6 +84,24 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
             run_replace_in_file,
             positional=("path", "old_text", "new_text"),
             defaults={"expected_count": None, "replace_all": False},
+            workdir_position="last",
+        ),
+        "read_user_profile": make(
+            run_read_user_profile,
+            defaults={"limit": None, "offset": 1, "show_line_numbers": True},
+            fixed={"user_root": user_root},
+        ),
+        "update_user_profile": make(
+            run_update_user_profile,
+            positional=("old_text", "new_text"),
+            defaults={"expected_count": None, "replace_all": False},
+            fixed={"user_root": user_root},
+        ),
+        "list_skills": make(run_list_skills, workdir_position="last"),
+        "read_skill": make(
+            run_read_skill,
+            positional=("name",),
+            defaults={"resource": "SKILL.md", "limit": None, "offset": 1, "show_line_numbers": True},
             workdir_position="last",
         ),
         "apply_patch": make(run_apply_patch, positional=("patch",), workdir_position="last"),

@@ -1,37 +1,89 @@
 from pathlib import Path
 
+from mybot.app import config
 from mybot.app import skills_loader
 
 
-def test_build_skills_summary_uses_frontmatter_description(tmp_workdir: Path):
-    skill_dir = tmp_workdir / "skills" / "demo"
+def test_build_skills_summary_uses_user_skill_frontmatter_description(monkeypatch, tmp_path: Path, tmp_workdir: Path):
+    user_root = tmp_path / "user-skills"
+    skill_dir = user_root / "demo"
     skill_dir.mkdir(parents=True)
     (skill_dir / "SKILL.md").write_text(
         "---\ndescription: Demo skill\n---\n\nBody text\n",
         encoding="utf-8",
     )
+    monkeypatch.setattr(config, "user_skills_dir", lambda: user_root)
 
     summary = skills_loader.build_skills_summary(tmp_workdir)
 
+    assert '<skill source="user" available="true">' in summary
     assert "<name>demo</name>" in summary
     assert "<description>Demo skill</description>" in summary
+    assert "<read_with>read_skill</read_with>" in summary
+    assert "skills/demo/SKILL.md" not in summary
 
 
-def test_workspace_skill_overrides_bundled_skill(monkeypatch, tmp_path: Path, tmp_workdir: Path):
-    bundled_root = tmp_path / "bundled"
-    bundled_skill = bundled_root / "demo"
-    bundled_skill.mkdir(parents=True)
-    (bundled_skill / "SKILL.md").write_text("Bundled description\n", encoding="utf-8")
+def test_workspace_skill_overrides_user_skill(monkeypatch, tmp_path: Path, tmp_workdir: Path):
+    user_root = tmp_path / "user-skills"
+    user_skill = user_root / "demo"
+    user_skill.mkdir(parents=True)
+    (user_skill / "SKILL.md").write_text("User description\n", encoding="utf-8")
 
     workspace_skill = tmp_workdir / "skills" / "demo"
     workspace_skill.mkdir(parents=True)
     (workspace_skill / "SKILL.md").write_text("Workspace description\n", encoding="utf-8")
-
-    monkeypatch.setattr(skills_loader, "BUNDLED_SKILLS_DIR", bundled_root)
+    monkeypatch.setattr(config, "user_skills_dir", lambda: user_root)
 
     entries = skills_loader.list_skill_entries(tmp_workdir)
     summary = skills_loader.build_skills_summary(tmp_workdir)
 
-    assert entries == [("demo", workspace_skill)]
+    assert entries == [skills_loader.SkillEntry("demo", workspace_skill, "workspace")]
+    assert '<skill source="workspace" available="true">' in summary
     assert "Workspace description" in summary
-    assert "Bundled description" not in summary
+    assert "User description" not in summary
+
+
+def test_sync_bundled_into_user_skills_copies_when_no_valid_user_skills(tmp_path: Path, monkeypatch):
+    bundled_root = tmp_path / "bundled"
+    bundled_skill = bundled_root / "demo"
+    bundled_skill.mkdir(parents=True)
+    (bundled_skill / "SKILL.md").write_text("Bundled\n", encoding="utf-8")
+    monkeypatch.setattr(skills_loader, "BUNDLED_SKILLS_DIR", bundled_root)
+
+    user_root = tmp_path / "user-skills"
+    skills_loader.sync_bundled_into_user_skills(user_root)
+
+    assert (user_root / "demo" / "SKILL.md").read_text(encoding="utf-8") == "Bundled\n"
+
+
+def test_sync_bundled_into_user_skills_skips_when_user_has_valid_skill(tmp_path: Path, monkeypatch):
+    bundled_root = tmp_path / "bundled"
+    bundled_skill = bundled_root / "bundled-demo"
+    bundled_skill.mkdir(parents=True)
+    (bundled_skill / "SKILL.md").write_text("Bundled\n", encoding="utf-8")
+    monkeypatch.setattr(skills_loader, "BUNDLED_SKILLS_DIR", bundled_root)
+
+    user_root = tmp_path / "user-skills"
+    user_skill = user_root / "custom"
+    user_skill.mkdir(parents=True)
+    (user_skill / "SKILL.md").write_text("Custom\n", encoding="utf-8")
+
+    skills_loader.sync_bundled_into_user_skills(user_root)
+
+    assert not (user_root / "bundled-demo").exists()
+    assert (user_skill / "SKILL.md").read_text(encoding="utf-8") == "Custom\n"
+
+
+def test_sync_bundled_into_user_skills_copies_when_only_invalid_dirs_exist(tmp_path: Path, monkeypatch):
+    bundled_root = tmp_path / "bundled"
+    bundled_skill = bundled_root / "demo"
+    bundled_skill.mkdir(parents=True)
+    (bundled_skill / "SKILL.md").write_text("Bundled\n", encoding="utf-8")
+    monkeypatch.setattr(skills_loader, "BUNDLED_SKILLS_DIR", bundled_root)
+
+    user_root = tmp_path / "user-skills"
+    (user_root / "invalid").mkdir(parents=True)
+
+    skills_loader.sync_bundled_into_user_skills(user_root)
+
+    assert (user_root / "demo" / "SKILL.md").is_file()

@@ -215,7 +215,6 @@ def test_system_prompt_includes_steering_user_profile_and_mcp(monkeypatch, tmp_p
 
     monkeypatch.setattr(config, "state_dir", lambda: global_root)
     monkeypatch.setattr(prompt, "read_steering_file", fake_read)
-    monkeypatch.setattr(prompt, "build_skills_summary", lambda workdir: "<skills></skills>")
 
     system_prompt_text = config.system_prompt(settings, mcp_tools=[{"name": "mcp__demo", "description": "demo tool"}])
 
@@ -227,6 +226,22 @@ def test_system_prompt_includes_steering_user_profile_and_mcp(monkeypatch, tmp_p
     assert "mcp__demo" in system_prompt_text
     assert str(tmp_path.resolve()) in system_prompt_text
     assert "replace_in_file" in system_prompt_text
+    assert "read_user_profile" in system_prompt_text
+    assert "update_user_profile" in system_prompt_text
+    assert "list_skills" in system_prompt_text
+    assert "read_skill" in system_prompt_text
+    assert "When a task may benefit from a skill" in system_prompt_text
+    assert "call `list_skills` before proceeding" in system_prompt_text
+    assert "call `read_skill` with the skill name" in system_prompt_text
+    assert "project skills first, then user skills" in system_prompt_text
+    assert "install a skill without specifying scope" in system_prompt_text
+    assert "`~/.mybot/skills`" in system_prompt_text
+    assert "`<workspace>/skills`" in system_prompt_text
+    assert "<skills>" not in system_prompt_text
+    assert "<skill source=" not in system_prompt_text
+    assert "read its SKILL.md file using the read_file tool" not in system_prompt_text
+    assert "`USER.md`** with `read_user_profile` then `update_user_profile`" in system_prompt_text
+    assert "update `USER.md` with `read_file` then `replace_in_file`" not in system_prompt_text
     assert "local personal automation and coding assistant" in system_prompt_text
     assert "everyday questions, computer control, web lookup, and software engineering tasks" in system_prompt_text
     assert "without forcing a code/project workflow" in system_prompt_text

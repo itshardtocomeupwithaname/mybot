@@ -17,6 +17,7 @@ CONFIG_FILENAME = "config.json"
 STATE_DIR_NAME = ".mybot"
 PROJECTS_DIRNAME = "projects"
 USER_PROFILE_FILENAME = "USER.md"
+USER_SKILLS_DIRNAME = "skills"
 LOG_DIRNAME = "log"
 
 log = logging.getLogger(__name__)
@@ -35,6 +36,11 @@ def default_workdir() -> Path:
 def user_profile_path() -> Path:
     """全局用户画像文件：~/.mybot/USER.md。"""
     return (state_dir() / USER_PROFILE_FILENAME).resolve()
+
+
+def user_skills_dir() -> Path:
+    """全局用户技能目录：~/.mybot/skills。"""
+    return (state_dir() / USER_SKILLS_DIRNAME).resolve()
 
 
 def project_state_root() -> Path:

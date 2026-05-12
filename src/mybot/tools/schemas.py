@@ -10,7 +10,9 @@ from __future__ import annotations
 from typing import Any
 
 # Sub-agent cannot call compact or recurse into run_subagent.
-_SUBAGENT_EXCLUDED_NAMES = frozenset({"compact", "run_subagent"})
+_SUBAGENT_EXCLUDED_NAMES = frozenset(
+    {"compact", "run_subagent", "read_user_profile", "update_user_profile"}
+)
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -83,6 +85,76 @@ TOOLS: list[dict[str, Any]] = [
                 },
             },
             "required": ["path", "old_text", "new_text"],
+        },
+    },
+    {
+        "name": "read_user_profile",
+        "description": "Read the global USER.md profile from the user's mybot state directory, creating it from the template if missing.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "offset": {
+                    "type": "integer",
+                    "description": "1-based starting line number (default 1)",
+                },
+                "limit": {"type": "integer"},
+                "show_line_numbers": {
+                    "type": "boolean",
+                    "description": "Whether to prefix each returned line with its line number",
+                },
+            },
+        },
+    },
+    {
+        "name": "update_user_profile",
+        "description": "Update the global USER.md profile using strict exact-text replacement. Use only for durable user preferences or context, not one-off task details.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "old_text": {"type": "string"},
+                "new_text": {"type": "string"},
+                "expected_count": {
+                    "type": "integer",
+                    "description": "Require exactly this many matches before replacing",
+                },
+                "replace_all": {
+                    "type": "boolean",
+                    "description": "Replace every match instead of a single match",
+                },
+            },
+            "required": ["old_text", "new_text"],
+        },
+    },
+    {
+        "name": "list_skills",
+        "description": "List currently available project and user skills. Call this when a task may benefit from a skill and you are not certain which skills are available.",
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
+    {
+        "name": "read_skill",
+        "description": "Read a project or user skill resource by skill name. Use this instead of read_file for skills.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "resource": {
+                    "type": "string",
+                    "description": "Relative path inside the skill directory (default SKILL.md).",
+                },
+                "offset": {
+                    "type": "integer",
+                    "description": "1-based starting line number (default 1)",
+                },
+                "limit": {"type": "integer"},
+                "show_line_numbers": {
+                    "type": "boolean",
+                    "description": "Whether to prefix each returned line with its line number",
+                },
+            },
+            "required": ["name"],
         },
     },
     {
