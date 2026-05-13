@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
+from mybot.app import config
 from mybot.runtime.agent import ToolEvent
 from mybot.runtime.message_router import (
     MessageRouter,
@@ -47,12 +49,40 @@ def test_extract_remote_slash_command_normalizes_mobile_text():
     assert extract_remote_slash_command("/status\r\n") == "/status"
     assert extract_remote_slash_command("/status extra") == "/status"
     assert extract_remote_slash_command("/HELP") == "/help"
+    assert extract_remote_slash_command("/model") == "/model"
+    assert extract_remote_slash_command("/model 2") == "/model"
     assert extract_remote_slash_command("/init") == "/init"
     assert extract_remote_slash_command("/init-agents") is None
     assert extract_remote_slash_command("/refresh-agents") is None
     assert extract_remote_slash_command("帮我解释 /status") is None
     assert extract_remote_slash_command("status") is None
     assert extract_remote_slash_command("/unknown") is None
+
+
+def _write_model_config(path, *, active="claude") -> None:
+    path.write_text(
+        json.dumps(
+            {
+                **config.default_config_data(),
+                "active_model": active,
+                "models": {
+                    "claude": {
+                        "api_type": "anthropic",
+                        "model_id": "claude",
+                        "api_key": "secret-a",
+                        "base_url": None,
+                    },
+                    "gpt": {
+                        "api_type": "openai",
+                        "model_id": "gpt-4o-mini",
+                        "api_key": "secret-b",
+                        "base_url": "https://example.test/v1",
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
 
 
 def test_router_rejects_unauthorized_user(settings, tmp_state_dir):
@@ -194,6 +224,106 @@ def test_router_remote_help_status_and_mcp_commands_do_not_run_agent(settings, t
     assert "mcp__demo" in (mcp_reply.text or "")
     assert calls == 0
     assert manager.get_or_create("qq:private:user-1").messages == []
+
+
+def test_router_remote_model_lists_profiles(settings, tmp_path, tmp_state_dir):
+    cfg = tmp_path / "config.json"
+    _write_model_config(cfg)
+    manager = SessionManager(tmp_state_dir)
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=manager,
+        tool_handlers={},
+        tools=[],
+        config_path=cfg,
+        allowed_users={"user-1"},
+    )
+
+    reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/model"))
+
+    assert "模型档案" in (reply.text or "")
+    assert "1. [*] claude" in (reply.text or "")
+    assert "2. [ ] gpt" in (reply.text or "")
+
+
+def test_router_remote_model_number_switches_runtime(settings, tmp_path, tmp_state_dir, monkeypatch):
+    cfg = tmp_path / "config.json"
+    _write_model_config(cfg)
+    created = object()
+    monkeypatch.setattr("mybot.runtime.message_router.create_llm_client", lambda new_settings: created)
+    monkeypatch.setattr(
+        "mybot.runtime.message_router.build_tool_registry",
+        lambda new_settings, client, mcp_manager=None: ({"x": object()}, [{"name": "x"}]),
+    )
+    router = MessageRouter(
+        settings=replace(
+            settings,
+            active_model="claude",
+            model_id="claude",
+            api_type="anthropic",
+            stream_output=False,
+        ),
+        client=None,
+        session_manager=SessionManager(tmp_state_dir),
+        tool_handlers={},
+        tools=[],
+        config_path=cfg,
+        allowed_users={"user-1"},
+    )
+
+    reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/model 2"))
+
+    data = json.loads(cfg.read_text(encoding="utf-8"))
+    assert data["active_model"] == "gpt"
+    assert "当前模型：gpt" in (reply.text or "")
+    status = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/status"))
+    assert "active_model: gpt" in (status.text or "")
+    assert "model: gpt-4o-mini" in (status.text or "")
+    assert router._settings.stream_output is False
+
+
+def test_router_remote_model_name_switches_runtime(settings, tmp_path, tmp_state_dir, monkeypatch):
+    cfg = tmp_path / "config.json"
+    _write_model_config(cfg)
+    monkeypatch.setattr("mybot.runtime.message_router.create_llm_client", lambda new_settings: object())
+    monkeypatch.setattr(
+        "mybot.runtime.message_router.build_tool_registry",
+        lambda new_settings, client, mcp_manager=None: ({}, []),
+    )
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=SessionManager(tmp_state_dir),
+        tool_handlers={},
+        tools=[],
+        config_path=cfg,
+        allowed_users={"user-1"},
+    )
+
+    reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/model gpt"))
+
+    assert "当前模型：gpt" in (reply.text or "")
+
+
+def test_router_remote_model_rejects_add_and_unknown(settings, tmp_path, tmp_state_dir):
+    cfg = tmp_path / "config.json"
+    _write_model_config(cfg)
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=SessionManager(tmp_state_dir),
+        tool_handlers={},
+        tools=[],
+        config_path=cfg,
+        allowed_users={"user-1"},
+    )
+
+    add_reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/model add"))
+    missing_reply = router.handle_immediate_command(IncomingMessage("qq", "conv-1", "user-1", "/model missing"))
+
+    assert "不支持交互式添加" in (add_reply.text or "")
+    assert "模型档案不存在" in (missing_reply.text or "")
 
 
 def test_router_remote_init_creates_project_file(settings, tmp_state_dir):

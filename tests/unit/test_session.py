@@ -15,6 +15,25 @@ def test_session_manager_save_and_reload(tmp_state_dir: Path):
     assert [msg["content"] for msg in reloaded.messages] == ["hello", "world"]
 
 
+def test_session_manager_preserves_reasoning_content(tmp_state_dir: Path):
+    manager = SessionManager(tmp_state_dir)
+    session = manager.get_or_create("chat-reasoning")
+    session.messages.append({"role": "user", "content": "hello"})
+    session.messages.append(
+        {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "world"}],
+            "reasoning_content": "thinking...",
+        }
+    )
+
+    manager.save(session)
+    reloaded = manager.load_fresh("chat-reasoning")
+
+    assert reloaded.messages[1]["reasoning_content"] == "thinking..."
+    assert "reasoning_content" in manager.path_for_key("chat-reasoning").read_text(encoding="utf-8")
+
+
 def test_session_manager_delete_removes_session_and_history(tmp_state_dir: Path):
     manager = SessionManager(tmp_state_dir)
     session = manager.get_or_create("chat-2")

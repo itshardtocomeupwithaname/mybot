@@ -95,6 +95,8 @@ def run_service(config_path: Path) -> None:
             session_manager=session_manager,
             tool_handlers=handlers,
             tools=tools,
+            config_path=config_path,
+            mcp_manager=mcp_manager,
             mcp_tools=mcp_tools,
             mcp_server_info=mcp_server_info,
             allowed_users=set(qq_cfg["allowed_users"]),

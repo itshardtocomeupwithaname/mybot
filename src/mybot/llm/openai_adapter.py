@@ -21,6 +21,30 @@ from mybot.llm.adapter import (
 log = logging.getLogger(__name__)
 
 
+def _get_reasoning_content(obj: Any) -> str | None:
+    value = getattr(obj, "reasoning_content", None)
+    if value:
+        return str(value)
+
+    extra = getattr(obj, "model_extra", None)
+    if isinstance(extra, dict):
+        value = extra.get("reasoning_content")
+        if value:
+            return str(value)
+
+    if isinstance(obj, dict):
+        value = obj.get("reasoning_content")
+        if value:
+            return str(value)
+        extra = obj.get("model_extra")
+        if isinstance(extra, dict):
+            value = extra.get("reasoning_content")
+            if value:
+                return str(value)
+
+    return None
+
+
 def _anthropic_to_openai_messages(
     system: str, messages: list
 ) -> list[dict[str, Any]]:
@@ -153,7 +177,7 @@ def _openai_response_to_llm(response: Any) -> LLMResponse:
         input_tokens=getattr(usage_obj, "prompt_tokens", None) if usage_obj is not None else None,
         output_tokens=getattr(usage_obj, "completion_tokens", None) if usage_obj is not None else None,
     )
-    reasoning = getattr(msg, "reasoning_content", None) or None
+    reasoning = _get_reasoning_content(msg)
     return LLMResponse(content=blocks, stop_reason=stop, usage=usage, reasoning_content=reasoning)
 
 
@@ -189,8 +213,10 @@ class _OpenAIStream(LLMStream):
                 self._text_parts.append(delta.content)
                 yield delta.content
 
-            if delta and getattr(delta, "reasoning_content", None):
-                self._reasoning_parts.append(delta.reasoning_content)
+            if delta:
+                reasoning = _get_reasoning_content(delta)
+                if reasoning:
+                    self._reasoning_parts.append(reasoning)
 
             if delta and delta.tool_calls:
                 for tc_delta in delta.tool_calls:

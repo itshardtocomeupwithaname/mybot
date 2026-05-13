@@ -52,6 +52,24 @@ def test_openai_response_to_llm_keeps_reasoning_content():
     assert llm.reasoning_content == "thinking..."
 
 
+def test_openai_response_to_llm_reads_reasoning_content_from_model_extra():
+    response = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(
+                    content="ok",
+                    tool_calls=[],
+                    model_extra={"reasoning_content": "thinking..."},
+                ),
+                finish_reason="stop",
+            )
+        ],
+        usage=SimpleNamespace(prompt_tokens=1, completion_tokens=2),
+    )
+    llm = _openai_response_to_llm(response)
+    assert llm.reasoning_content == "thinking..."
+
+
 def test_openai_response_to_llm_reasoning_content_none_when_absent():
     response = SimpleNamespace(
         choices=[SimpleNamespace(message=SimpleNamespace(content="ok", tool_calls=[]), finish_reason="stop")],
@@ -68,6 +86,39 @@ def test_openai_stream_collects_reasoning_content():
     )
     chunk2 = SimpleNamespace(
         choices=[SimpleNamespace(delta=SimpleNamespace(content="", tool_calls=None, reasoning_content=" step2"), finish_reason="stop")],
+        usage=None,
+    )
+    stream = _OpenAIStream(iter([chunk, chunk2]))
+    "".join(stream.text_stream)
+    response = stream.get_final_response()
+    assert response.reasoning_content == "step1 step2"
+
+
+def test_openai_stream_collects_reasoning_content_from_model_extra():
+    chunk = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                delta=SimpleNamespace(
+                    content="answer",
+                    tool_calls=None,
+                    model_extra={"reasoning_content": "step1"},
+                ),
+                finish_reason=None,
+            )
+        ],
+        usage=None,
+    )
+    chunk2 = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                delta=SimpleNamespace(
+                    content="",
+                    tool_calls=None,
+                    model_extra={"reasoning_content": " step2"},
+                ),
+                finish_reason="stop",
+            )
+        ],
         usage=None,
     )
     stream = _OpenAIStream(iter([chunk, chunk2]))

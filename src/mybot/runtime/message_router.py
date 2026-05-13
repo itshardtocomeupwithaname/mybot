@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Callable
 
+from mybot.llm.client import create_llm_client
 from mybot.runtime.agent import ToolEvent, agent_loop
 from mybot.app.config import Settings
 from mybot.app.prompt import system_prompt
 from mybot.llm.adapter import LLMClient
 from mybot.sessions import DEFAULT_SESSION_TITLE, Session, SessionManager, clip_session_title
+from mybot.tools.definitions import build_tool_registry
 from mybot.runtime.message_reply import (
     TOOL_EVENT_MODE_FINISH,
     TOOL_EVENT_MODE_OFF,
@@ -18,7 +21,11 @@ from mybot.runtime.message_reply import (
     extract_screenshot_paths,
     normalize_tool_event_mode,
 )
-from mybot.runtime.remote_commands import extract_remote_slash_command, handle_remote_command
+from mybot.runtime.remote_commands import (
+    RemoteModelCommandResult,
+    extract_remote_slash_command,
+    handle_remote_command,
+)
 from mybot.runtime.token_tracker import TokenTracker
 from mybot.tools.definitions import ToolHandlers
 from mybot.transports.base import IncomingMessage, ReplyCallback, ReplyPayload
@@ -47,6 +54,8 @@ class MessageRouter:
         session_manager: SessionManager,
         tool_handlers: ToolHandlers,
         tools: list[dict],
+        config_path: Path | None = None,
+        mcp_manager: object | None = None,
         mcp_tools: list[dict] | None = None,
         mcp_server_info: list[dict] | None = None,
         allowed_users: set[str] | None = None,
@@ -62,6 +71,8 @@ class MessageRouter:
         self._session_manager = session_manager
         self._tool_handlers = tool_handlers
         self._tools = tools
+        self._config_path = config_path
+        self._mcp_manager = mcp_manager
         self._mcp_tools = mcp_tools or []
         self._mcp_server_info = mcp_server_info or []
         self._allowed_users = allowed_users or set()
@@ -197,16 +208,19 @@ class MessageRouter:
             incoming.conversation_id,
             text[:120],
         )
-        return self._handle_remote_command(command, key, session)
+        return self._handle_remote_command(command, text, key, session)
 
     def _handle_remote_command(
         self,
         command: str,
+        text: str,
         key: str,
         session: Session,
     ) -> ReplyPayload | None:
-        return handle_remote_command(
+        result = handle_remote_command(
             command,
+            text=text,
+            config_path=self._config_path,
             key=key,
             session=session,
             settings=self._settings,
@@ -217,3 +231,17 @@ class MessageRouter:
             tool_handlers=self._tool_handlers,
             tools=self._tools,
         )
+        if isinstance(result, RemoteModelCommandResult):
+            if result.settings is not None:
+                self._reload_runtime_for_settings(result.settings)
+            return result.reply
+        return result
+
+    def _reload_runtime_for_settings(self, settings: Settings) -> None:
+        settings = replace(settings, stream_output=self._settings.stream_output)
+        client = create_llm_client(settings)
+        handlers, tools = build_tool_registry(settings, client, mcp_manager=self._mcp_manager)
+        self._settings = settings
+        self._client = client
+        self._tool_handlers = handlers
+        self._tools = tools

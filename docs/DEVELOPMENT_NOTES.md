@@ -410,6 +410,26 @@
 
 ---
 
+### OpenAI 兼容推理模型的 `reasoning_content` 捕获与持久化补丁
+
+- **日期**：2026-05-13
+- **现象**：修复基础 `reasoning_content` 回传后，远程 QQ 会话仍可能在 `mybot serve` 重启后报 `The reasoning_content in the thinking mode must be passed back to the API`；同时观察 `sessions/*.jsonl` 时，会看到同一个新会话里有些 assistant 行带 `reasoning_content`，有些没有。
+- **背景**：问题主要发生在 OpenAI-compatible thinking mode 模型（如小米 / DeepSeek 类接口）。本地 CLI 与远程 `serve` 的复现差异很明显：CLI 默认启动随机新 `chat_id`，只有手动 `/session` 切换后才加载旧 JSONL；QQ 远程会话 key 固定为 `qq:private:<openid>`，`serve` 重启后会自然恢复同一个 JSONL。
+- **原因**：
+  - 部分 OpenAI SDK / 兼容服务不会把扩展字段暴露为 `msg.reasoning_content` 或 `delta.reasoning_content`，而是放在 `model_extra["reasoning_content"]` 或 dict 结构里。若只读直接属性，流式和非流式都可能漏捕获。
+  - `SessionManager.save()` 原先只把消息落盘为 `role + content`，会丢弃 assistant 消息上的 `reasoning_content`。进程内缓存还在时下一轮可能正常；一旦 `serve` 重启从 JSONL 恢复，就会缺字段并触发 provider 校验。
+  - 并非每条 assistant 消息都一定有 `reasoning_content`。只有 provider 当轮实际返回了该字段，宿主才应保存和回传；工具调用轮或简单文本轮可能本来就没有，不能伪造。
+- **解决**：
+  1. 在 OpenAI 兼容适配层新增统一提取逻辑，依次兼容直接属性、`model_extra` 和 dict 形式的 `reasoning_content`。
+  2. 非流式 `_openai_response_to_llm()` 与流式 `_OpenAIStream.text_stream` 都改用统一提取逻辑，确保新响应进入 `LLMResponse.reasoning_content`。
+  3. `SessionManager._message_to_jsonable()` 保存消息时保留非空 `reasoning_content`，使 `state_dir/sessions/*.jsonl` 可在进程重启后恢复完整上下文。
+  4. 对缺失字段的旧历史不做伪造修复；建议通过 `/new` 或删除对应远程 session JSONL 开启新会话。
+  5. 判断标准：新 JSONL 中“有些 assistant 行没有 `reasoning_content`”本身不代表 bug，只有 provider 实际返回过但宿主未保存时才是问题。
+- **相关文件**：[`src/mybot/llm/openai_adapter.py`](../src/mybot/llm/openai_adapter.py)、[`src/mybot/sessions/manager.py`](../src/mybot/sessions/manager.py)、[`tests/unit/test_llm_openai_usage.py`](../tests/unit/test_llm_openai_usage.py)、[`tests/unit/test_session.py`](../tests/unit/test_session.py)
+- **备注**：这条记录补充上一条的后续排障细节。核心经验是：thinking mode 的“必须回传”要求跨越三层边界（provider 响应对象 → 内存 session → JSONL 持久化），任一层漏字段都会在后续请求中表现为 400。
+
+---
+
 ### 单一模型配置切换成本高，改为多模型档案与 `/model` 切换
 
 - **日期**：2026-05-13
