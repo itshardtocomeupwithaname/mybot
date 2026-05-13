@@ -77,6 +77,10 @@ You help with everyday questions, computer control, web lookup, and software eng
 ## Runtime
 {runtime}
 
+**Current model profile:** `{settings.active_model}`
+**Current API type:** `{settings.api_type}`
+**Current model ID:** `{settings.model_id}`
+
 **Current local time (host):** `{current_time_iso}` — treat this as "today" and the current local clock unless the user gives another timezone or date.
 
 ## Workspace (sandbox root)

@@ -13,7 +13,8 @@ def test_ensure_config_file_creates_defaults(tmp_path: Path):
     config.ensure_config_file(path)
 
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert data["provider"] == "anthropic"
+    assert data["active_model"] == ""
+    assert data["models"] == {}
     assert data["stream_output"] is True
     assert data["web_search_provider"] == "auto"
     assert data["server"]["transport"] == "qq"
@@ -23,12 +24,27 @@ def test_ensure_config_file_creates_defaults(tmp_path: Path):
 
 def test_load_and_sync_config_keys_backfills_missing_values(tmp_path: Path):
     path = tmp_path / "config.json"
-    path.write_text(json.dumps({"model_id": "m", "api_key": "k"}), encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            {
+                "active_model": "default",
+                "models": {
+                    "default": {
+                        "api_type": "anthropic",
+                        "model_id": "m",
+                        "api_key": "k",
+                        "base_url": None,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
 
     data = config.load_and_sync_config_keys(path)
 
-    assert data["model_id"] == "m"
-    assert data["provider"] == "anthropic"
+    assert data["models"]["default"]["model_id"] == "m"
+    assert data["models"]["default"]["api_type"] == "anthropic"
     persisted = json.loads(path.read_text(encoding="utf-8"))
     assert "stream_output" in persisted
     assert persisted["server"]["remote_safe_mode"] is True
@@ -39,8 +55,15 @@ def test_load_and_sync_config_keys_recursively_backfills_nested_transport_fields
     path.write_text(
         json.dumps(
             {
-                "model_id": "m",
-                "api_key": "k",
+                "active_model": "default",
+                "models": {
+                    "default": {
+                        "api_type": "anthropic",
+                        "model_id": "m",
+                        "api_key": "k",
+                        "base_url": None,
+                    }
+                },
                 "server": {"enabled": True},
                 "transports": {"qq": {"enabled": True, "allowed_users": ["u1"]}},
             }
@@ -65,9 +88,15 @@ def test_load_settings_parses_custom_values(tmp_path: Path, monkeypatch):
         json.dumps(
             {
                 **config.default_config_data(),
-                "model_id": "gpt-4o-mini",
-                "api_key": "secret",
-                "provider": "openai",
+                "active_model": "gpt",
+                "models": {
+                    "gpt": {
+                        "api_type": "openai",
+                        "model_id": "gpt-4o-mini",
+                        "api_key": "secret",
+                        "base_url": "https://example.test/v1",
+                    }
+                },
                 "workdir": str(workdir),
                 "state_dir": str(state_dir),
                 "log_file": str(log_path),
@@ -82,7 +111,11 @@ def test_load_settings_parses_custom_values(tmp_path: Path, monkeypatch):
 
     settings = config.load_settings(cfg)
 
-    assert settings.provider == "openai"
+    assert settings.api_type == "openai"
+    assert settings.active_model == "gpt"
+    assert settings.model_id == "gpt-4o-mini"
+    assert settings.api_key == "secret"
+    assert settings.base_url == "https://example.test/v1"
     assert settings.workdir == workdir.resolve()
     assert settings.state_dir == state_dir.resolve()
     assert settings.log_file == log_path.resolve()
@@ -102,9 +135,15 @@ def test_system_prompt_mentions_desktop_vs_playwright_screenshots(tmp_path: Path
         json.dumps(
             {
                 **config.default_config_data(),
-                "model_id": "gpt-4o-mini",
-                "api_key": "secret",
-                "provider": "openai",
+                "active_model": "gpt",
+                "models": {
+                    "gpt": {
+                        "api_type": "openai",
+                        "model_id": "gpt-4o-mini",
+                        "api_key": "secret",
+                        "base_url": None,
+                    }
+                },
                 "workdir": str(workdir),
                 "state_dir": str(state_dir),
                 "log_file": None,
@@ -118,6 +157,9 @@ def test_system_prompt_mentions_desktop_vs_playwright_screenshots(tmp_path: Path
 
     assert "desktop, native apps, or the whole screen" in text
     assert "prefer the Playwright screenshot tool" in text
+    assert "**Current model profile:** `gpt`" in text
+    assert "**Current API type:** `openai`" in text
+    assert "**Current model ID:** `gpt-4o-mini`" in text
     assert settings.server["transport"] == "qq"
     assert settings.transports["qq"]["sandbox"] is True
 
@@ -125,7 +167,20 @@ def test_system_prompt_mentions_desktop_vs_playwright_screenshots(tmp_path: Path
 def test_load_settings_uses_default_workdir_and_default_log_file(tmp_path: Path, monkeypatch):
     cfg = tmp_path / "config.json"
     cfg.write_text(
-        json.dumps({**config.default_config_data(), "model_id": "m", "api_key": "k"}),
+        json.dumps(
+            {
+                **config.default_config_data(),
+                "active_model": "default",
+                "models": {
+                    "default": {
+                        "api_type": "anthropic",
+                        "model_id": "m",
+                        "api_key": "k",
+                        "base_url": None,
+                    }
+                },
+            }
+        ),
         encoding="utf-8",
     )
     default_wd = tmp_path / "default-workdir"
@@ -140,14 +195,27 @@ def test_load_settings_uses_default_workdir_and_default_log_file(tmp_path: Path,
     assert settings.log_file == (default_state / config.LOG_DIRNAME / f"{config.date.today().isoformat()}.log").resolve()
 
 
-def test_load_settings_rejects_invalid_provider(tmp_path: Path):
+def test_load_settings_rejects_invalid_api_type(tmp_path: Path):
     cfg = tmp_path / "config.json"
     cfg.write_text(
-        json.dumps({**config.default_config_data(), "model_id": "m", "api_key": "k", "provider": "bad"}),
+        json.dumps(
+            {
+                **config.default_config_data(),
+                "active_model": "default",
+                "models": {
+                    "default": {
+                        "api_type": "bad",
+                        "model_id": "m",
+                        "api_key": "k",
+                        "base_url": None,
+                    }
+                },
+            }
+        ),
         encoding="utf-8",
     )
 
-    with pytest.raises(RuntimeError, match="不支持的 provider"):
+    with pytest.raises(RuntimeError, match="不支持的 api_type"):
         config.load_settings(cfg)
 
 
@@ -157,8 +225,15 @@ def test_load_settings_rejects_invalid_web_search_provider(tmp_path: Path):
         json.dumps(
             {
                 **config.default_config_data(),
-                "model_id": "m",
-                "api_key": "k",
+                "active_model": "default",
+                "models": {
+                    "default": {
+                        "api_type": "anthropic",
+                        "model_id": "m",
+                        "api_key": "k",
+                        "base_url": None,
+                    }
+                },
                 "web_search_provider": "bad",
             }
         ),
@@ -169,12 +244,75 @@ def test_load_settings_rejects_invalid_web_search_provider(tmp_path: Path):
         config.load_settings(cfg)
 
 
+def test_load_settings_rejects_missing_active_model(tmp_path: Path):
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                **config.default_config_data(),
+                "active_model": "missing",
+                "models": {
+                    "default": {
+                        "api_type": "anthropic",
+                        "model_id": "m",
+                        "api_key": "k",
+                        "base_url": None,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RuntimeError, match="active_model 不存在"):
+        config.load_settings(cfg)
+
+
+def test_load_settings_rejects_empty_models(tmp_path: Path):
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps(config.default_config_data()), encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="models 必须是非空对象"):
+        config.load_settings(cfg)
+
+
+def test_credentials_configured_uses_active_profile(tmp_path: Path):
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                **config.default_config_data(),
+                "active_model": "gpt",
+                "models": {
+                    "claude": {
+                        "api_type": "anthropic",
+                        "model_id": "claude",
+                        "api_key": "",
+                        "base_url": None,
+                    },
+                    "gpt": {
+                        "api_type": "openai",
+                        "model_id": "gpt-4o-mini",
+                        "api_key": "secret",
+                        "base_url": None,
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert config.credentials_configured(cfg) is True
+
+
 def test_system_prompt_mentions_agent_md_on_demand_and_includes_user_profile_and_mcp(monkeypatch, tmp_path: Path):
     state_dir = tmp_path / "state"
     global_root = tmp_path / ".mybot"
     settings = config.Settings(
         workdir=tmp_path,
         state_dir=state_dir,
+        active_model="default",
+        models={"default": {"api_type": "anthropic", "model_id": "m", "api_key": "k", "base_url": None}},
         model_id="m",
         api_key="k",
         base_url=None,
@@ -194,7 +332,7 @@ def test_system_prompt_mentions_agent_md_on_demand_and_includes_user_profile_and
         tavily_api_key="",
         web_search_timeout=10,
         mcp_servers={},
-        provider="anthropic",
+        api_type="anthropic",
         server={"enabled": False, "transport": "qq", "remote_safe_mode": True},
         transports={
             "qq": {

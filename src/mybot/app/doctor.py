@@ -46,21 +46,29 @@ def run_doctor(config_path: Path, *, timeout: float = 3.0) -> DoctorReport:
         return DoctorReport(checks)
     checks.append(_check("OK", "config.load", "loaded"))
 
-    provider = str(data.get("provider") or "anthropic").strip().lower()
+    models = data.get("models") if isinstance(data.get("models"), dict) else {}
+    active_model = str(data.get("active_model") or "").strip()
+    checks.append(_check("OK" if models else "FAIL", "models", f"{len(models)} configured" if models else "missing"))
+    checks.append(_check("OK" if active_model else "FAIL", "active_model", active_model or "missing"))
+    profile = models.get(active_model) if isinstance(models.get(active_model), dict) else {}
+    if active_model and not profile:
+        checks.append(_check("FAIL", "active_profile", "missing"))
+
+    api_type = str(profile.get("api_type") or "").strip().lower()
     checks.append(
         _check(
-            "OK" if provider in {"anthropic", "openai"} else "FAIL",
-            "provider",
-            provider or "(empty)",
+            "OK" if api_type in {"anthropic", "openai"} else "FAIL",
+            "api_type",
+            api_type or "(empty)",
         )
     )
-    model_id = str(data.get("model_id") or "").strip()
+    model_id = str(profile.get("model_id") or "").strip()
     checks.append(_check("OK" if model_id else "FAIL", "model_id", "configured" if model_id else "missing"))
-    api_key = str(data.get("api_key") or "").strip()
+    api_key = str(profile.get("api_key") or "").strip()
     checks.append(_check("OK" if api_key else "FAIL", "api_key", "configured" if api_key else "missing"))
 
-    base_url = data.get("base_url")
-    endpoint = _endpoint_for(provider, base_url)
+    base_url = profile.get("base_url")
+    endpoint = _endpoint_for(api_type, base_url)
     if endpoint is None:
         checks.append(_check("WARN", "endpoint", "no endpoint resolved"))
     else:
@@ -129,7 +137,7 @@ def format_doctor_report(report: DoctorReport) -> str:
     return "\n".join(lines)
 
 
-def _endpoint_for(provider: str, base_url: object) -> tuple[str, int] | None:
+def _endpoint_for(api_type: str, base_url: object) -> tuple[str, int] | None:
     raw = str(base_url).strip() if base_url is not None else ""
     if raw:
         parsed = urlparse(raw)
@@ -139,9 +147,9 @@ def _endpoint_for(provider: str, base_url: object) -> tuple[str, int] | None:
             port = parsed.port or (443 if parsed.scheme == "https" else 80)
             return parsed.hostname, port
         return None
-    if provider == "openai":
+    if api_type == "openai":
         return "api.openai.com", 443
-    if provider == "anthropic":
+    if api_type == "anthropic":
         return "api.anthropic.com", 443
     return None
 

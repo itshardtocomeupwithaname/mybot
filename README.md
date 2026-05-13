@@ -165,7 +165,7 @@ mybot
 
 ```bash
 mybot              # 进入交互 REPL
-mybot init         # 交互式填写 provider / model / API key / base_url
+mybot init         # 交互式填写模型档案
 mybot -h           # 查看帮助
 mybot -c ./cfg.json
 python -m mybot.cli
@@ -191,23 +191,27 @@ pip install -e .
 
 首次运行时若缺少必填项：
 
-- 在交互终端中，`mybot` 会引导你填写 `provider`、`model_id`、`api_key` 和可选 `base_url`
+- 在交互终端中，`mybot` 会引导你创建模型档案，填写 `api_type`、`model_id`、`api_key` 和可选 `base_url`
 - 在非交互环境中，进程会退出并提示先执行 `mybot init` 或手动填写配置
 
 ### 最重要的配置项
 
 | 配置项 | 说明 |
 | --- | --- |
-| `provider` | 当前支持 `anthropic` 或 `openai` |
-| `model_id` | 模型 ID，必填 |
-| `api_key` | 对应 provider 的 API key，必填 |
-| `base_url` | 可选，自定义兼容端或代理地址 |
+| `active_model` | 当前使用的模型档案名称 |
+| `models` | 模型档案表，每个档案包含 `api_type`、`model_id`、`api_key`、`base_url` |
 | `workdir` | agent 的受限工作区；留空时默认使用启动命令时的当前目录 |
 | `state_dir` | agent 的项目状态目录；留空时默认使用 `~/.mybot/projects/<project-id>` |
 | `stream_output` | 是否流式输出模型文本，默认 `true` |
 | `token_threshold` | 输入 token 超过阈值时触发自动压缩 |
 
 完整示例见仓库根目录 [`config.example.json`](config.example.json)。
+
+模型档案在进入 REPL 后通过 `/model` 管理：
+
+```text
+/model          # 查看当前可用模型档案，然后输入序号切换或输入 add 添加
+```
 
 ### Web Search
 

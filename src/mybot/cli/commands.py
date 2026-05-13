@@ -13,6 +13,7 @@ from rich.align import Align
 from rich.console import Group
 from rich.markdown import Markdown
 from rich.panel import Panel
+from rich.prompt import Prompt
 from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
@@ -24,7 +25,9 @@ from mybot.app.agents_init import format_analysis_notice, upsert_agents_file_wit
 from mybot.app.config import (
     credentials_configured,
     ensure_config_file,
+    load_and_sync_config_keys,
     load_settings,
+    save_config_dict,
     state_dir,
     system_prompt,
     user_skills_dir,
@@ -204,6 +207,117 @@ def _handle_slash_compact(
     return True
 
 
+def _model_profiles_table(data: dict) -> Table:
+    active = str(data.get("active_model") or "").strip()
+    models = data.get("models") if isinstance(data.get("models"), dict) else {}
+    table = Table(title="模型档案", show_header=True, header_style="bold dim")
+    table.add_column("#", justify="right", style="dim")
+    table.add_column("Active", style="green", width=6)
+    table.add_column("Name", style="cyan")
+    table.add_column("API Type")
+    table.add_column("Model")
+    table.add_column("Base URL", style="dim")
+    for i, (name, profile) in enumerate(models.items(), start=1):
+        row = profile if isinstance(profile, dict) else {}
+        table.add_row(
+            str(i),
+            "*" if name == active else "",
+            str(name),
+            str(row.get("api_type") or ""),
+            str(row.get("model_id") or ""),
+            str(row.get("base_url") or ""),
+        )
+    return table
+
+
+def _activate_model_profile(
+    cfg_path: Path,
+    name: str,
+    *,
+    mcp_manager: MCPManager | None,
+) -> tuple[object, object, dict, list, TokenTracker] | None:
+    data = load_and_sync_config_keys(cfg_path)
+    models = data.get("models") if isinstance(data.get("models"), dict) else {}
+    if name not in models:
+        console.print(f"[red]模型档案不存在:[/] {name}")
+        return None
+    if str(data.get("active_model") or "").strip() == name:
+        console.print("[dim]已在该模型档案。[/]")
+        return None
+    data["active_model"] = name
+    save_config_dict(cfg_path, data)
+    return _reload_model_runtime(cfg_path, mcp_manager=mcp_manager)
+
+
+def _reload_model_runtime(
+    cfg_path: Path,
+    *,
+    mcp_manager: MCPManager | None,
+) -> tuple[object, object, dict, list, TokenTracker] | None:
+    try:
+        new_settings = load_settings(cfg_path)
+    except RuntimeError as exc:
+        console.print(f"[bold red]Config error:[/] {exc}")
+        return None
+
+    new_client = create_llm_client(new_settings)
+    new_handlers, new_tools = build_tool_registry(new_settings, new_client, mcp_manager=mcp_manager)
+    new_tracker = TokenTracker(model_id=new_settings.model_id)
+    console.print(
+        f"[green]当前模型:[/] [bold]{new_settings.active_model}[/] "
+        f"[dim]({new_settings.api_type} / {new_settings.model_id})[/]"
+    )
+    return new_settings, new_client, new_handlers, new_tools, new_tracker
+
+
+def _handle_slash_model(
+    query: str,
+    *,
+    cfg_path: Path,
+    mcp_manager: MCPManager | None,
+) -> tuple[object, object, dict, list, TokenTracker] | None | bool:
+    raw = query.strip()
+    if raw.lower() != "/model" and not raw.lower().startswith("/model "):
+        return False
+
+    parts = raw.split(maxsplit=1)
+    action = parts[1].strip().lower() if len(parts) >= 2 else ""
+    data = load_and_sync_config_keys(cfg_path)
+    models = data.get("models") if isinstance(data.get("models"), dict) else {}
+
+    if action in ("", "list"):
+        if not models:
+            console.print("[yellow]尚未配置任何模型档案。[/]")
+        else:
+            console.print(_model_profiles_table(data))
+        choice = Prompt.ask(
+            "[dim]序号=切换 · add=添加/覆盖 · 回车=取消[/]",
+            default="",
+            show_default=False,
+        ).strip()
+        if not choice:
+            return None
+        action = choice.lower()
+
+    if action.isdigit():
+        if not models:
+            console.print("[yellow]尚未配置任何模型档案。[/]")
+            return None
+        n = int(action)
+        names = list(models.keys())
+        if n < 1 or n > len(names):
+            console.print(f"[yellow]序号超出范围：1–{len(names)}[/]")
+            return None
+        return _activate_model_profile(cfg_path, names[n - 1], mcp_manager=mcp_manager)
+
+    if action == "add":
+        run_interactive_config(cfg_path, reconfigure=True)
+        return _reload_model_runtime(cfg_path, mcp_manager=mcp_manager)
+    else:
+        console.print("[yellow]无效输入。[/] [dim]用法：/model 后输入序号切换，或输入 add 添加。[/]")
+        return None
+
+
 def _run_repl(cfg_path: Path) -> None:
     ensure_config_file(cfg_path)
     if not credentials_configured(cfg_path):
@@ -212,7 +326,7 @@ def _run_repl(cfg_path: Path) -> None:
             console.print(
                 Panel(
                     Text.from_markup(
-                        "[yellow]尚未配置 model_id / api_key。[/]\n\n"
+                        "[yellow]尚未配置模型档案。[/]\n\n"
                         f"[dim]配置文件[/]\n[cyan]{cfg_path.resolve()}[/]\n\n"
                         "请在交互式终端运行 [bold]mybot init[/]，或直接编辑上述文件后重试。\n"
                         "[dim]（非交互环境无法启动 REPL。）[/]"
@@ -278,7 +392,7 @@ def _run_repl(cfg_path: Path) -> None:
     cmd_table.add_column("Commands", style="bold")
     cmd_table.add_row("Session", "/session  /new")
     cmd_table.add_row("Modes", "Tab  /plan  /build  /clear-plan")
-    cmd_table.add_row("Tools", "/compact  /mcp  /init")
+    cmd_table.add_row("Tools", "/compact  /mcp  /init  /model")
     cmd_table.add_row("Exit", "q  exit  bye  Ctrl+C")
 
     banner_text = Text(MYBOT_ASCII_BANNER, style="bold bright_cyan")
@@ -328,6 +442,16 @@ def _run_repl(cfg_path: Path) -> None:
                 continue
 
             if _handle_slash_init(query, settings, client=client, tool_handlers=handlers, tools=tools):
+                continue
+
+            model_result = _handle_slash_model(query, cfg_path=cfg_path, mcp_manager=mcp_manager)
+            if model_result is False:
+                pass
+            elif model_result is None:
+                continue
+            else:
+                settings, client, handlers, tools, tracker = model_result
+                mcp_tools = mcp_manager.get_tools() if mcp_manager else []
                 continue
 
             if _handle_slash_plan(query, session=session, settings=settings, client=client):
@@ -448,7 +572,7 @@ def init_command(
         resolve_path=True,
     ),
 ) -> None:
-    """交互式写入 provider、model_id、api_key，以及可选的 base_url。"""
+    """交互式写入 api_type、model_id、api_key，以及可选的 base_url。"""
     cfg_path = _resolve_cfg_path(config)
     ensure_config_file(cfg_path)
     run_interactive_config(cfg_path, reconfigure=True)
@@ -467,7 +591,6 @@ def init_command(
         )
     )
     console.print()
-
 
 @app.command("serve")
 def serve_command(
@@ -489,7 +612,7 @@ def serve_command(
         console.print(
             Panel(
                 Text.from_markup(
-                    "[yellow]尚未配置 model_id / api_key。[/]\n\n"
+                    "[yellow]尚未配置模型档案。[/]\n\n"
                     f"[dim]配置文件[/]\n[cyan]{cfg_path.resolve()}[/]\n\n"
                     "请先运行 [bold]mybot init[/] 完成模型配置后再启动服务。"
                 ),

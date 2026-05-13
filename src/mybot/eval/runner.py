@@ -68,7 +68,7 @@ def run_tasks(tasks, *, settings, client, run_root, started_at, selected_suites,
     return EvalRunResult(
         run_id="",
         started_at=started_at.isoformat(),
-        provider=settings.provider,
+        provider=settings.api_type,
         model_id=settings.model_id,
         selected_suites=list(selected_suites),
         selected_tasks=list(selected_tasks),

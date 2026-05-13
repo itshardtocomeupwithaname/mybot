@@ -1,8 +1,13 @@
 {
-  "provider": "anthropic",
-  "model_id": "",
-  "api_key": "",
-  "base_url": null,
+  "active_model": "default",
+  "models": {
+    "default": {
+      "api_type": "anthropic",
+      "model_id": "",
+      "api_key": "",
+      "base_url": null
+    }
+  },
   "workdir": "",
   "state_dir": "",
   "token_threshold": 400000,

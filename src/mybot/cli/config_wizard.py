@@ -15,7 +15,7 @@ from mybot.cli._console import console
 
 from mybot.app.config import load_and_sync_config_keys, resolve_config_path, save_config_dict
 
-_CFG_STEPS = 4
+_CFG_STEPS = 5
 
 
 def _resolve_cfg_path(config: Optional[Path]) -> Path:
@@ -58,10 +58,13 @@ def _config_step_rule(step: int, total: int, title_zh: str) -> None:
 
 def run_interactive_config(path: Path, *, reconfigure: bool) -> None:
     data = load_and_sync_config_keys(path)
-    cur_provider = str(data.get("provider") or "anthropic").strip().lower()
-    cur_m = str(data.get("model_id") or "").strip()
-    cur_k = str(data.get("api_key") or "").strip()
-    cur_base_raw = data.get("base_url")
+    models = data.get("models") if isinstance(data.get("models"), dict) else {}
+    cur_profile = str(data.get("active_model") or "default").strip() or "default"
+    cur_data = models.get(cur_profile) if isinstance(models.get(cur_profile), dict) else {}
+    cur_api_type = str(cur_data.get("api_type") or "anthropic").strip().lower()
+    cur_m = str(cur_data.get("model_id") or "").strip()
+    cur_k = str(cur_data.get("api_key") or "").strip()
+    cur_base_raw = cur_data.get("base_url")
     if cur_base_raw is None or (
         isinstance(cur_base_raw, str) and not str(cur_base_raw).strip()
     ):
@@ -71,16 +74,26 @@ def run_interactive_config(path: Path, *, reconfigure: bool) -> None:
 
     _config_wizard_intro(path, reconfigure=reconfigure)
 
-    _config_step_rule(1, _CFG_STEPS, "Provider")
-    provider = Prompt.ask(
-        "[bold]LLM Provider[/] [dim](anthropic / openai)[/]",
-        default=cur_provider,
-    ).strip().lower()
-    if provider not in ("anthropic", "openai"):
-        console.print(f"[yellow]|[/] 不支持 '{provider}'，回退到 anthropic")
-        provider = "anthropic"
+    _config_step_rule(1, _CFG_STEPS, "模型档案")
+    while True:
+        profile_name = Prompt.ask(
+            "[bold]Profile Name[/] [dim](必填)[/]",
+            default=cur_profile,
+        ).strip()
+        if profile_name:
+            break
+        console.print("[yellow]|[/] [yellow]profile name 不能为空。[/]")
 
-    _config_step_rule(2, _CFG_STEPS, "Model ID")
+    _config_step_rule(2, _CFG_STEPS, "API Type")
+    api_type = Prompt.ask(
+        "[bold]API Type[/] [dim](anthropic / openai)[/]",
+        default=cur_api_type,
+    ).strip().lower()
+    if api_type not in ("anthropic", "openai"):
+        console.print(f"[yellow]|[/] 不支持 '{api_type}'，回退到 anthropic")
+        api_type = "anthropic"
+
+    _config_step_rule(3, _CFG_STEPS, "Model ID")
     while True:
         model_id = Prompt.ask(
             "[bold]Model ID[/] [dim](必填)[/]",
@@ -90,7 +103,7 @@ def run_interactive_config(path: Path, *, reconfigure: bool) -> None:
             break
         console.print("[yellow]|[/] [yellow]model_id 不能为空。[/]")
 
-    _config_step_rule(3, _CFG_STEPS, "API Key")
+    _config_step_rule(4, _CFG_STEPS, "API Key")
     if reconfigure and cur_k:
         if Confirm.ask(
             "[bold]更新 API Key？[/]",
@@ -116,7 +129,7 @@ def run_interactive_config(path: Path, *, reconfigure: bool) -> None:
                 break
             console.print("[yellow]|[/] [yellow]api_key 不能为空。[/]")
 
-    _config_step_rule(4, _CFG_STEPS, "API 基址（可选）")
+    _config_step_rule(5, _CFG_STEPS, "API 基址（可选）")
     base_hint = Panel(
         Text.from_markup(
             "[dim]· 兼容端 / 代理的 API Base URL；留空表示官方 endpoint。\n"
@@ -131,11 +144,16 @@ def run_interactive_config(path: Path, *, reconfigure: bool) -> None:
         default=cur_u,
     ).strip()
     if not base_line or base_line == "-":
-        data["base_url"] = None
+        base_url = None
     else:
-        data["base_url"] = base_line
+        base_url = base_line
 
-    data["provider"] = provider
-    data["model_id"] = model_id
-    data["api_key"] = api_key
+    models[profile_name] = {
+        "api_type": api_type,
+        "model_id": model_id,
+        "api_key": api_key,
+        "base_url": base_url,
+    }
+    data["models"] = models
+    data["active_model"] = profile_name
     save_config_dict(path, data)

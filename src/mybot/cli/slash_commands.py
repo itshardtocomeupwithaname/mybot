@@ -13,6 +13,7 @@ def format_slash_help(*, mode: str) -> str:
         "/status     查看当前状态",
         "/new        开启新会话",
         "/init       初始化或刷新项目 AGENTS.md",
+        "/model      管理模型档案",
         "/mcp        查看 MCP 状态",
     ]
     if mode == "cli":
@@ -44,7 +45,8 @@ def format_status(
         f"session: {session_key or session.key}",
         f"title: {session.title or DEFAULT_SESSION_TITLE}",
         f"messages: {len(session.messages)}",
-        f"provider: {settings.provider}",
+        f"active_model: {settings.active_model}",
+        f"api_type: {settings.api_type}",
         f"model: {settings.model_id}",
         f"workdir: {settings.workdir}",
     ]

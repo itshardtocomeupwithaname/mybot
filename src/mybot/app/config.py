@@ -92,10 +92,8 @@ def default_config_data() -> dict:
     返回默认配置项字典。
 
     各项说明:
-        provider: 必填，"anthropic" 或 "openai"
-        model_id: 必填，模型ID
-        api_key: 必填，对应 provider 的 API 密钥
-        base_url: 可选，自定义API基址URL（如有代理时使用）
+        active_model: 当前使用的模型档案名称
+        models: 模型档案表，每个档案包含 api_type/model_id/api_key/base_url
         workdir: 可选，agent 工作区（空字符串则默认当前目录）
         state_dir: 可选，agent 项目状态目录（空字符串则默认 ~/.mybot/projects/<project-id>）
         token_threshold: 可选，官方 count_tokens 的 input_tokens 超此值时自动 compact（默认 5000）
@@ -110,9 +108,8 @@ def default_config_data() -> dict:
         log_file: 可选，日志文件路径；空字符串则 state_dir/log/YYYY-MM-DD.log；JSON null 表示不写文件
     """
     return {
-        "model_id": "",
-        "api_key": "",
-        "base_url": None,
+        "active_model": "",
+        "models": {},
         "workdir": "",
         "state_dir": "",
         "token_threshold": 400000,
@@ -131,7 +128,6 @@ def default_config_data() -> dict:
         "tavily_api_key": "",
         "web_search_timeout": 10,
         "mcp_servers": {},
-        "provider": "anthropic",
         "server": {
             "enabled": False,
             "transport": "qq",
@@ -213,11 +209,14 @@ def load_and_sync_config_keys(path: Path) -> dict:
 
 
 def credentials_configured(path: Path) -> bool:
-    """检查 model_id 与 api_key 是否均已配置。"""
+    """检查当前模型档案的 model_id 与 api_key 是否均已配置。"""
     data = load_and_sync_config_keys(path)
-    model_id = str(data.get("model_id") or "").strip()
-    api_key = str(data.get("api_key") or "").strip()
-    log.info(f"model_id: {model_id}, api_key: {api_key}")
+    try:
+        _, _, model_id, api_key, _ = _resolve_active_model_profile(data)
+    except RuntimeError as exc:
+        log.info("model profile incomplete: %s", exc)
+        return False
+    log.info("model_id: %s, api_key: %s", model_id, api_key)
     return bool(model_id and api_key)
 
 
@@ -235,6 +234,8 @@ def save_config_dict(path: Path, data: dict) -> None:
 class Settings:
     workdir: Path
     state_dir: Path
+    active_model: str
+    models: dict
     model_id: str
     api_key: str
     base_url: str | None
@@ -254,9 +255,46 @@ class Settings:
     tavily_api_key: str
     web_search_timeout: int
     mcp_servers: dict
-    provider: str
+    api_type: str
     server: dict
     transports: dict
+
+
+def _normalize_base_url(raw: object) -> str | None:
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    return str(raw).strip()
+
+
+def _resolve_active_model_profile(data: dict) -> tuple[str, str, str, str, str | None]:
+    models = data.get("models")
+    if not isinstance(models, dict) or not models:
+        raise RuntimeError("config.json 中的 models 必须是非空对象")
+
+    active_model = str(data.get("active_model") or "").strip()
+    if not active_model:
+        raise RuntimeError("config.json 中的 active_model 不能为空")
+    if active_model not in models:
+        raise RuntimeError(f"config.json 中的 active_model 不存在: {active_model}")
+
+    profile = models[active_model]
+    if not isinstance(profile, dict):
+        raise RuntimeError(f"模型档案 {active_model} 必须是 JSON 对象")
+
+    api_type = str(profile.get("api_type") or "").strip().lower()
+    if api_type not in ("anthropic", "openai"):
+        raise RuntimeError(f"不支持的 api_type: {api_type}（仅支持 anthropic / openai）")
+
+    model_id = str(profile.get("model_id") or "").strip()
+    if not model_id:
+        raise RuntimeError(f"模型档案 {active_model} 中的 model_id 不能为空")
+
+    api_key = str(profile.get("api_key") or "").strip()
+    if not api_key:
+        raise RuntimeError(f"模型档案 {active_model} 中的 api_key 不能为空")
+
+    base_url = _normalize_base_url(profile.get("base_url"))
+    return active_model, api_type, model_id, api_key, base_url
 
 
 def load_settings(config_path: Path | None = None) -> Settings:
@@ -270,25 +308,8 @@ def load_settings(config_path: Path | None = None) -> Settings:
     # data 是合并后的配置
     data = load_and_sync_config_keys(path)
 
-    # 读取并校验 model_id 配置项
-    model_id = str(data["model_id"]).strip()
-    if not model_id:
-        raise RuntimeError("config.json 中的 model_id 不能为空")
-
-    # 读取 provider
-    provider = str(data.get("provider") or "anthropic").strip().lower()
-    if provider not in ("anthropic", "openai"):
-        raise RuntimeError(f"不支持的 provider: {provider}（仅支持 anthropic / openai）")
-
-    api_key = str(data.get("api_key") or "").strip()
-    if not api_key:
-        raise RuntimeError("config.json 中的 api_key 不能为空")
-
-    base_url_raw = data.get("base_url")
-    if base_url_raw is None or (isinstance(base_url_raw, str) and not base_url_raw.strip()):
-        base_url: str | None = None
-    else:
-        base_url = str(base_url_raw).strip()
+    active_model, api_type, model_id, api_key, base_url = _resolve_active_model_profile(data)
+    models = data.get("models") if isinstance(data.get("models"), dict) else {}
 
     # 处理 workdir，空则当前目录
     workdir_raw = data.get("workdir")
@@ -369,6 +390,8 @@ def load_settings(config_path: Path | None = None) -> Settings:
     return Settings(
         workdir=workdir,
         state_dir=project_state_dir,
+        active_model=active_model,
+        models=models,
         model_id=model_id,
         api_key=api_key,
         base_url=base_url,
@@ -388,7 +411,7 @@ def load_settings(config_path: Path | None = None) -> Settings:
         tavily_api_key=tavily_api_key,
         web_search_timeout=web_search_timeout,
         mcp_servers=mcp_servers,
-        provider=provider,
+        api_type=api_type,
         server=server,
         transports=transports,
     )

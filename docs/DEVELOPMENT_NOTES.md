@@ -410,6 +410,46 @@
 
 ---
 
+### 单一模型配置切换成本高，改为多模型档案与 `/model` 切换
+
+- **日期**：2026-05-13
+- **现象**：配置文件只能保存一个模型配置；用户想在不同模型之间切换时，需要反复编辑 `model_id`、API key、base URL 等字段，容易填错，也不利于在 GPT、小米、DeepSeek 等多个兼容端之间快速比较。
+- **背景**：mybot 运行时通过 `Settings` 提供 `model_id`、API key、base URL 和接口类型，LLM client、token tracker、工具注册等都依赖当前 settings 初始化。早期配置结构更适合“固定使用一个模型”，不适合频繁切换。
+- **原因**：
+  - 配置结构缺少模型档案列表，只能表达“当前唯一模型”。
+  - 切换模型不仅是改 `model_id`，还可能同时更换 API key、base URL 和 API 类型。
+  - 如果在 REPL 运行中切换，还需要同步刷新 LLM client、工具注册和 token tracker，否则 UI 显示与实际请求可能不一致。
+- **解决**：
+  1. 将配置结构改为 `active_model + models`，每个模型档案保存独立的 `api_type`、`model_id`、`api_key` 和 `base_url`。
+  2. `load_settings()` 只从 `models[active_model]` 解析当前模型档案，并填充运行时 settings。
+  3. `mybot init` 改为创建或覆盖模型档案，而不是只写单一顶层模型字段。
+  4. 在 REPL 中新增 `/model`：展示模型档案表格，输入序号即可切换，输入 `add` 可添加或覆盖档案。
+  5. 切换模型后立即重新加载 settings，重建 LLM client、工具注册和 `TokenTracker`，使后续请求立刻使用新模型，token 统计也从新模型重新开始。
+  6. `/status` 显示当前 `active_model`、`api_type` 和 `model_id`，便于核对实际生效模型。
+- **相关文件**：[`src/mybot/app/config.py`](../src/mybot/app/config.py)、[`src/mybot/cli/config_wizard.py`](../src/mybot/cli/config_wizard.py)、[`src/mybot/cli/commands.py`](../src/mybot/cli/commands.py)、[`src/mybot/cli/slash_commands.py`](../src/mybot/cli/slash_commands.py)、[`src/mybot/llm/client.py`](../src/mybot/llm/client.py)、[`tests/unit/test_config.py`](../tests/unit/test_config.py)、[`tests/unit/test_model_slash.py`](../tests/unit/test_model_slash.py)
+- **备注**：模型切换不会清空当前会话历史；新模型会继续接收当前会话上下文。但 token usage 统计器会随模型切换重建，因此切换后的成本统计从新模型重新开始。
+
+---
+
+### 多模型配置中 `provider` 语义误导，改为 `api_type`
+
+- **日期**：2026-05-13
+- **现象**：支持多个模型档案后，用户通过 `/model` 切换模型，再询问「你是什么模型」时，模型可能把 `provider=openai` 理解为“由 OpenAI 提供”，甚至编造不存在的模型名；同时配置文件中的 `provider` 字段也容易让用户误以为它表示模型供应商。
+- **背景**：许多第三方服务、小米、DeepSeek 或自建网关都使用 OpenAI-compatible API，但并不是 OpenAI 官方模型。mybot 中原 `provider` 字段实际用于选择 Anthropic adapter 或 OpenAI-compatible adapter。
+- **原因**：
+  - `provider` 字段名语义不准确；在 mybot 中它实际表示“选择哪种 API adapter / 协议格式”，而不是供应商。
+  - system prompt 中暴露 `Current provider` 也会强化这种误解，导致模型回答身份时混淆“API 类型”和“模型来源”。
+- **解决**：
+  1. 将模型档案字段从 `provider` 改为 `api_type`，例如 `api_type=openai` 表示 OpenAI-compatible API。
+  2. `Settings.provider` 同步改为 `Settings.api_type`，LLM client factory 按 `api_type` 选择 Anthropic 或 OpenAI adapter。
+  3. `/status` 输出 `api_type`，`/model` 表格列名改为 `API Type`。
+  4. `system_prompt()` Runtime 段从 `Current provider` 改为 `Current API type`，同时保留 `Current model profile` 和 `Current model ID`。
+  5. 配置文件不再兼容旧的 `provider` 字段，旧用户需要将模型档案里的 `provider` 手动迁移为 `api_type`。
+- **相关文件**：[`src/mybot/app/config.py`](../src/mybot/app/config.py)、[`src/mybot/app/prompt.py`](../src/mybot/app/prompt.py)、[`src/mybot/llm/client.py`](../src/mybot/llm/client.py)、[`src/mybot/cli/commands.py`](../src/mybot/cli/commands.py)、[`src/mybot/cli/config_wizard.py`](../src/mybot/cli/config_wizard.py)、[`src/mybot/cli/slash_commands.py`](../src/mybot/cli/slash_commands.py)、[`src/mybot/app/doctor.py`](../src/mybot/app/doctor.py)
+- **备注**：`api_type=openai` 只表示请求/响应格式兼容 OpenAI API，不代表模型由 OpenAI 提供。
+
+---
+
 ### 模板（复制后填写）
 
 - **日期**：

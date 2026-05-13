@@ -1,4 +1,4 @@
-"""LLM client factory: selects adapter based on provider setting."""
+"""LLM client factory: selects adapter based on API type setting."""
 
 from __future__ import annotations
 
@@ -9,6 +9,6 @@ from mybot.llm.openai_adapter import OpenAIAdapter
 
 
 def create_llm_client(settings: Settings) -> LLMClient:
-    if settings.provider == "openai":
+    if settings.api_type == "openai":
         return OpenAIAdapter(api_key=settings.api_key, base_url=settings.base_url)
     return AnthropicAdapter(api_key=settings.api_key, base_url=settings.base_url)

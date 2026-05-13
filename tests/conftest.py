@@ -34,6 +34,8 @@ def settings(tmp_workdir: Path, tmp_state_dir: Path) -> Settings:
     return Settings(
         workdir=tmp_workdir,
         state_dir=tmp_state_dir,
+        active_model="default",
+        models={"default": {"api_type": "anthropic", "model_id": "fake-model", "api_key": "fake-key", "base_url": None}},
         model_id="fake-model",
         api_key="fake-key",
         base_url=None,
@@ -53,7 +55,7 @@ def settings(tmp_workdir: Path, tmp_state_dir: Path) -> Settings:
         tavily_api_key="",
         web_search_timeout=10,
         mcp_servers={},
-        provider="anthropic",
+        api_type="anthropic",
         server={"enabled": False, "transport": "qq", "remote_safe_mode": True, "max_reply_images": 5},
         transports={
             "qq": {

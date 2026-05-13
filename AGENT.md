@@ -14,7 +14,8 @@ MyBot 现在是一个本地运行的 Python 智能体宿主，既支持原有的
 ### 1. CLI 与会话
 
 - `mybot`：进入本地 Rich REPL。
-- `mybot init`：交互式写入 `provider / model_id / api_key / base_url`。
+- `mybot init`：交互式写入模型档案（`api_type / model_id / api_key / base_url`）。
+- `/model`：进入 REPL 后查看、切换或新增模型档案。
 - `mybot serve`：启动远程消息服务，当前只支持 QQ 官方机器人单聊，平台由 `config.json` 中 `server.transport` 决定。
 - 多会话持久化：`state_dir/sessions/*.jsonl`
 - 历史摘要：`state_dir/history/*.md`

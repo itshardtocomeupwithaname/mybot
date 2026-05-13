@@ -21,10 +21,15 @@ def test_doctor_reports_config_and_uses_tcp_checker(tmp_path: Path, monkeypatch)
         json.dumps(
             {
                 **config.default_config_data(),
-                "provider": "openai",
-                "model_id": "m",
-                "api_key": "super-secret-token",
-                "base_url": "http://127.0.0.1:9999/v1",
+                "active_model": "gpt",
+                "models": {
+                    "gpt": {
+                        "api_type": "openai",
+                        "model_id": "m",
+                        "api_key": "super-secret-token",
+                        "base_url": "http://127.0.0.1:9999/v1",
+                    }
+                },
                 "workdir": str(tmp_path / "workdir"),
             }
         ),
@@ -36,7 +41,7 @@ def test_doctor_reports_config_and_uses_tcp_checker(tmp_path: Path, monkeypatch)
     text = doctor.format_doctor_report(report)
 
     assert report.ok is True
-    assert "provider" in text
+    assert "api_type" in text
     assert "127.0.0.1:9999 reachable" in text
     assert "api_key" in text
     assert "super-secret-token" not in text
