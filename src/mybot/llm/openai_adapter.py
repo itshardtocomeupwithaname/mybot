@@ -113,18 +113,18 @@ def _anthropic_to_openai_messages(
                     asst_msg["content"] = "\n".join(text_parts)
                 if tool_calls:
                     asst_msg["tool_calls"] = tool_calls
-                reasoning_text = msg.get("reasoning_content")
-                if reasoning_text:
-                    asst_msg["reasoning_content"] = reasoning_text
+                if "reasoning_content" in msg:
+                    asst_msg["reasoning_content"] = str(msg.get("reasoning_content") or "")
+                elif tool_calls:
+                    asst_msg["reasoning_content"] = ""
                 if "content" in asst_msg or "tool_calls" in asst_msg:
                     oai.append(asst_msg)
                 else:
                     log.warning("Skipping empty assistant message during OpenAI conversion")
             elif isinstance(content, str):
                 asst_msg: dict[str, Any] = {"role": "assistant", "content": content}
-                reasoning_text = msg.get("reasoning_content")
-                if reasoning_text:
-                    asst_msg["reasoning_content"] = reasoning_text
+                if "reasoning_content" in msg:
+                    asst_msg["reasoning_content"] = str(msg.get("reasoning_content") or "")
                 oai.append(asst_msg)
             else:
                 oai.append({"role": "assistant", "content": str(content)})

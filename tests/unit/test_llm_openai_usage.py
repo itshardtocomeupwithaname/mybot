@@ -160,3 +160,27 @@ def test_anthropic_to_openai_omits_reasoning_content_when_none():
     ]
     oai = _anthropic_to_openai_messages("", messages)
     assert "reasoning_content" not in oai[1]
+
+
+def test_anthropic_to_openai_preserves_empty_reasoning_content():
+    from mybot.llm.openai_adapter import _anthropic_to_openai_messages
+
+    messages = [
+        {"role": "assistant", "content": [{"type": "text", "text": "hello"}], "reasoning_content": ""},
+    ]
+    oai = _anthropic_to_openai_messages("", messages)
+    assert oai[0]["reasoning_content"] == ""
+
+
+def test_anthropic_to_openai_fills_empty_reasoning_for_tool_calls():
+    from mybot.llm.openai_adapter import _anthropic_to_openai_messages
+
+    messages = [
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "call-1", "name": "list_tools", "input": {}}],
+        },
+    ]
+    oai = _anthropic_to_openai_messages("", messages)
+    assert oai[0]["reasoning_content"] == ""
+    assert oai[0]["tool_calls"][0]["id"] == "call-1"

@@ -121,9 +121,8 @@ def _message_to_jsonable(msg: dict) -> dict:
     # 不是，content 有可能是字符串、块对象列表（如 tool_use 结构）、甚至其它类型。
     # 具体结构取决于对话记录格式，比如 user/assistant 消息的 content 既可能是 str，也可能是嵌套 dict/list。
     out = {"role": msg["role"], "content": _content_to_jsonable(msg.get("content"))}
-    reasoning = msg.get("reasoning_content")
-    if reasoning:
-        out["reasoning_content"] = str(reasoning)
+    if "reasoning_content" in msg:
+        out["reasoning_content"] = str(msg.get("reasoning_content") or "")
     # 返回包含角色、内容和必要模型扩展字段的消息对象
     return out
 

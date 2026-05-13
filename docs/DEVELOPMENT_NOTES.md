@@ -430,6 +430,21 @@
 
 ---
 
+### 跨模型历史中的工具调用缺少 `reasoning_content` 时，小米 thinking mode 仍会 400
+
+- **日期**：2026-05-13
+- **现象**：同一会话先使用 GPT/OpenAI-compatible 档案产生工具调用历史，再切换到小米 `mimo-v2.5-pro` 后继续对话，可能报 `The reasoning_content in the thinking mode must be passed back to the API`。观察 JSONL 可见部分 assistant `tool_use` 消息没有 `reasoning_content`。
+- **背景**：小米文档要求 thinking mode 的多轮 Agent 工具调用历史必须回传 assistant tool call 对应的 `reasoning_content`。实测最小请求矩阵显示：历史 assistant tool call 完全缺少该字段会 400；携带 `reasoning_content: ""` 可以通过校验。
+- **原因**：旧修复只保存 provider 实际返回的非空 `reasoning_content`。但跨模型历史中，旧模型可能生成过没有 reasoning 字段的 assistant tool call；切到小米后，这些历史被转成 OpenAI `tool_calls` 回传时缺少 `reasoning_content`，触发 thinking mode 校验。
+- **解决**：
+  1. 在 OpenAI 兼容消息转换层中，assistant 消息已存在 `reasoning_content` 时即使为空字符串也原样传出。
+  2. assistant 消息包含工具调用但缺少 `reasoning_content` 时，仅在请求体转换阶段补 `reasoning_content: ""`，不扫描改写旧 session 历史。
+  3. `SessionManager._message_to_jsonable()` 保存消息时改为只要存在 `reasoning_content` key 就保留，避免已有空字符串在落盘时被 truthy 判断丢弃。
+- **相关文件**：[`src/mybot/llm/openai_adapter.py`](../src/mybot/llm/openai_adapter.py)、[`src/mybot/sessions/manager.py`](../src/mybot/sessions/manager.py)、[`tests/unit/test_llm_openai_usage.py`](../tests/unit/test_llm_openai_usage.py)、[`tests/unit/test_session.py`](../tests/unit/test_session.py)
+- **备注**：这次不做 `/model` 切换时的历史扫描修复，也不做 handoff 摘要；兼容字段只在 OpenAI 请求视图中按需补齐。远程服务重启后即使从旧 JSONL 恢复，后续请求仍会经过同一转换层，因此仍可补齐缺失字段。
+
+---
+
 ### 单一模型配置切换成本高，改为多模型档案与 `/model` 切换
 
 - **日期**：2026-05-13

@@ -34,6 +34,24 @@ def test_session_manager_preserves_reasoning_content(tmp_state_dir: Path):
     assert "reasoning_content" in manager.path_for_key("chat-reasoning").read_text(encoding="utf-8")
 
 
+def test_session_manager_preserves_empty_reasoning_content(tmp_state_dir: Path):
+    manager = SessionManager(tmp_state_dir)
+    session = manager.get_or_create("chat-empty-reasoning")
+    session.messages.append(
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "call-1", "name": "list_tools", "input": {}}],
+            "reasoning_content": "",
+        }
+    )
+
+    manager.save(session)
+    reloaded = manager.load_fresh("chat-empty-reasoning")
+
+    assert reloaded.messages[0]["reasoning_content"] == ""
+    assert '"reasoning_content": ""' in manager.path_for_key("chat-empty-reasoning").read_text(encoding="utf-8")
+
+
 def test_session_manager_delete_removes_session_and_history(tmp_state_dir: Path):
     manager = SessionManager(tmp_state_dir)
     session = manager.get_or_create("chat-2")
