@@ -10,6 +10,7 @@ build/
 *.jsonl
 .worktrees/
 docs/superpowers/
+docs/.obsidian/
 .playwright-mcp/
 eval_projects/
 eval/results/
