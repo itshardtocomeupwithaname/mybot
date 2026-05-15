@@ -493,3 +493,26 @@
 - **原因**：
 - **解决**：
 - **相关文件**：
+
+---
+
+### 多模型切换下的 provider metadata 隔离与 request view 调试
+
+- **日期**：2026-05-15
+- **现象**：同一 session 在 `gpt`、`xiaomi-openai`、`xiaomi-anthropic` 等模型之间切换后，后续请求可能因历史中混入其他 provider 的协议结构而报错，例如 `The reasoning_content in the thinking mode must be passed back to the API.`。
+- **背景**：`xiaomi-anthropic` 在 thinking mode + tool continuation 场景下要求上一轮 assistant 的 thinking 状态以标准 Anthropic `thinking` block 回放；而 `gpt` / `xiaomi-openai` 的历史协议结构与其不兼容。
+- **原因**：旧逻辑把不同 provider 的 `tool_use` / `tool_result` 历史原样继续发给当前模型。对 `xiaomi-anthropic` 而言，这些 foreign provider 的结构化协议历史缺少它要求的 `thinking` 状态，因此会被严格校验并返回 400。
+- **解决**：
+  1. 给每条消息增加 `model` 字段，记录 `profile / api_type / model_id`。
+  2. 引入 `provider_metadata[profile]` 作为 provider 专属 replay 字段的唯一权威来源。
+  3. 新增 `provider_policy.py`：
+     - same-provider/profile：恢复本 provider 的专属 replay 字段。
+     - cross-provider/profile：把 foreign provider 的 `tool_use` / `tool_result` / `thinking` 协议结构降级成纯文本说明。
+  4. Anthropic-compatible 只长期保存真实返回的 `thinking/signature`；OpenAI-compatible 若真实返回 `reasoning_content` 才保存。
+  5. 在 `build_api_messages()` 增加 request view 调试日志：
+     - `request_view.raw`
+     - `request_view.restore`
+     - `request_view.downgrade`
+     - `request_view.final`
+     便于直接观察原始 session 消息、same-provider 恢复结果和 cross-provider 降级结果。
+- **相关文件**：[`src/mybot/llm/model_ref.py`](../src/mybot/llm/model_ref.py)、[`src/mybot/llm/provider_policy.py`](../src/mybot/llm/provider_policy.py)、[`src/mybot/runtime/agent_context.py`](../src/mybot/runtime/agent_context.py)、[`src/mybot/llm/openai_adapter.py`](../src/mybot/llm/openai_adapter.py)、[`src/mybot/llm/anthropic_adapter.py`](../src/mybot/llm/anthropic_adapter.py)、[`docs/MODEL_SWITCH_CONVERSION_GUIDE.md`](./MODEL_SWITCH_CONVERSION_GUIDE.md)

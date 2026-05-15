@@ -12,7 +12,7 @@ from mybot.compaction.estimate import count_input_tokens
 from mybot.compaction.micro import micro_compact
 from mybot.llm.adapter import LLMClient
 from mybot.llm.model_ref import ModelRef, model_ref_from_settings
-from mybot.llm.provider_policy import get_provider_policy
+from mybot.llm.provider_policy import get_provider_policy, summarize_request_message
 from mybot.sessions import METADATA_CONSOLIDATED_PREFIX, Session, safe_session_filename
 
 log = logging.getLogger(__name__)
@@ -60,18 +60,40 @@ def normalize_messages_for_target(messages: list[dict], *, target: ModelRef) -> 
 
 def build_api_messages(session: Session, *, target: ModelRef) -> list:
     tail = session.messages[session.last_consolidated :]
+    for idx, msg in enumerate(tail):
+        if not isinstance(msg, dict):
+            continue
+        source = msg.get("model") if isinstance(msg.get("model"), dict) else None
+        log.info(
+            "request_view.raw session=%s idx=%s source=%s summary=%s",
+            session.key,
+            idx,
+            source,
+            summarize_request_message(msg),
+        )
     prefix = session.metadata.get(METADATA_CONSOLIDATED_PREFIX)
     if session.last_consolidated > 0 and prefix and str(prefix).strip():
         bridge = (
             "Understood. The messages after this are the recent conversation, "
             "preserved verbatim."
         )
-        return normalize_messages_for_target([
+        result = normalize_messages_for_target([
             {"role": "user", "content": str(prefix)},
             {"role": "assistant", "content": bridge},
             *list(tail),
         ], target=target)
-    return normalize_messages_for_target(list(tail), target=target)
+    else:
+        result = normalize_messages_for_target(list(tail), target=target)
+
+    for idx, msg in enumerate(result):
+        log.info(
+            "request_view.final session=%s idx=%s target=%s summary=%s",
+            session.key,
+            idx,
+            target,
+            summarize_request_message(msg),
+        )
+    return result
 
 
 def _ensure_context_under_threshold(

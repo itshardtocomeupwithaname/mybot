@@ -127,19 +127,15 @@ class _AnthropicStream(LLMStream):
             input_tokens=getattr(msg.usage, "input_tokens", 0),
             output_tokens=getattr(msg.usage, "output_tokens", 0),
         )
-        reasoning = _get_anthropic_reasoning_content(msg)
         thinking_metadata = _get_anthropic_thinking_metadata(msg)
         provider_metadata = {}
-        if self._profile and (reasoning is not None or thinking_metadata):
-            provider_metadata[self._profile] = {
-                **thinking_metadata,
-                **({"reasoning_content": reasoning} if reasoning is not None else {}),
-            }
+        if self._profile and thinking_metadata:
+            provider_metadata[self._profile] = thinking_metadata
         return LLMResponse(
             content=blocks,
             stop_reason=stop,
             usage=usage,
-            reasoning_content=reasoning,
+            reasoning_content=None,
             provider_metadata=provider_metadata,
         )
 
@@ -250,19 +246,15 @@ class AnthropicAdapter(LLMClient):
             input_tokens=getattr(msg.usage, "input_tokens", 0),
             output_tokens=getattr(msg.usage, "output_tokens", 0),
         )
-        reasoning = _get_anthropic_reasoning_content(msg)
         thinking_metadata = _get_anthropic_thinking_metadata(msg)
         provider_metadata = {}
-        if self._profile and (reasoning is not None or thinking_metadata):
-            provider_metadata[self._profile] = {
-                **thinking_metadata,
-                **({"reasoning_content": reasoning} if reasoning is not None else {}),
-            }
+        if self._profile and thinking_metadata:
+            provider_metadata[self._profile] = thinking_metadata
         return LLMResponse(
             content=blocks,
             stop_reason=stop,
             usage=usage,
-            reasoning_content=reasoning,
+            reasoning_content=None,
             provider_metadata=provider_metadata,
         )
 

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import logging
 from typing import Any
 
 from mybot.llm.model_ref import ModelRef, same_model
+
+log = logging.getLogger(__name__)
 
 
 def normalize_common_content(content: Any):
@@ -44,6 +47,55 @@ def normalize_common_content(content: Any):
                 }
             )
     return normalized
+
+
+def summarize_request_message(msg: dict[str, Any]) -> dict[str, Any]:
+    content = msg.get("content")
+    if isinstance(content, str):
+        preview = content if len(content) <= 240 else content[:240] + "..."
+        content_summary: Any = preview
+    elif isinstance(content, list):
+        parts = []
+        for part in content[:5]:
+            if not isinstance(part, dict):
+                parts.append(str(part))
+                continue
+            part_type = part.get("type")
+            if part_type == "text":
+                text = str(part.get("text") or "")
+                parts.append({"type": "text", "text": text[:120] + ("..." if len(text) > 120 else "")})
+            elif part_type == "tool_use":
+                parts.append({
+                    "type": "tool_use",
+                    "id": part.get("id"),
+                    "name": part.get("name"),
+                    "input": part.get("input"),
+                })
+            elif part_type == "tool_result":
+                text = str(part.get("content") or "")
+                parts.append({
+                    "type": "tool_result",
+                    "tool_use_id": part.get("tool_use_id"),
+                    "content": text[:120] + ("..." if len(text) > 120 else ""),
+                })
+            elif part_type == "thinking":
+                text = str(part.get("thinking") or "")
+                parts.append({
+                    "type": "thinking",
+                    "thinking": text[:120] + ("..." if len(text) > 120 else ""),
+                    "signature": part.get("signature"),
+                })
+            else:
+                parts.append({"type": part_type})
+        content_summary = parts
+    else:
+        content_summary = str(content)
+
+    return {
+        "role": msg.get("role"),
+        "content": content_summary,
+        **({"reasoning_content": msg.get("reasoning_content")} if "reasoning_content" in msg else {}),
+    }
 
 
 class BaseProviderPolicy:
@@ -102,9 +154,23 @@ class BaseProviderPolicy:
         if not isinstance(msg.get("model"), dict):
             return self._common_message(msg)
         if not same_model(msg, target):
-            return self._downgrade_foreign_message(msg)
+            downgraded = self._downgrade_foreign_message(msg)
+            log.info(
+                "request_view.downgrade source=%s target=%s summary=%s",
+                msg.get("model"),
+                target,
+                summarize_request_message(downgraded),
+            )
+            return downgraded
         out = self._common_message(msg)
-        return self.restore_same_model_fields(base=out, msg=msg, target=target)
+        restored = self.restore_same_model_fields(base=out, msg=msg, target=target)
+        log.info(
+            "request_view.restore source=%s target=%s summary=%s",
+            msg.get("model"),
+            target,
+            summarize_request_message(restored),
+        )
+        return restored
 
     def restore_same_model_fields(self, *, base: dict[str, Any], msg: dict[str, Any], target: ModelRef) -> dict[str, Any]:
         del msg, target

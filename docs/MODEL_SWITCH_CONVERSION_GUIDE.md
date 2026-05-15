@@ -41,7 +41,6 @@
   },
   "provider_metadata": {
     "xiaomi-anthropic": {
-      "reasoning_content": "...",
       "thinking": "...",
       "signature": ""
     }
@@ -104,7 +103,6 @@ stored_message.model.model_id == target.model_id
 
 - `thinking`
 - `signature`
-- 可选地恢复 `reasoning_content` 作为内部调试/镜像文本
 
 重要说明：对于 Anthropic-compatible provider，真正需要回放的不是顶层文本字段，而是标准 Anthropic `thinking` block。
 
@@ -290,6 +288,181 @@ history.append({
 }
 ```
 
+这里要区分两个概念：
+
+- **原始消息 / 保存的消息**：写进 `session.messages`，最终落盘到 `.jsonl`
+- **临时 request view**：每次请求前临时生成，只用于当前这一次发给 LLM，不会写回 session
+
+在当前实现里，这两个概念是分离的。
+
+### 1.1 一个最小例子：三种视图分别是什么
+
+假设当前模型是：
+
+```json
+{
+  "profile": "xiaomi-anthropic",
+  "api_type": "anthropic",
+  "model_id": "mimo-v2.5-pro"
+}
+```
+
+用户输入：
+
+```text
+hi
+```
+
+#### A. 原始消息 / 保存的消息
+
+进入 session 后，先保存成：
+
+```json
+{
+  "role": "user",
+  "content": "hi",
+  "model": {
+    "profile": "xiaomi-anthropic",
+    "api_type": "anthropic",
+    "model_id": "mimo-v2.5-pro"
+  }
+}
+```
+
+这条消息既是内存里的原始消息，也是最终会被写入 `.jsonl` 的保存格式。
+
+#### B. 临时 request view
+
+如果当前目标模型还是 `xiaomi-anthropic`，那么这条 user 消息在 request view 里基本保持不变：
+
+```json
+{
+  "role": "user",
+  "content": "hi"
+}
+```
+
+注意：
+
+- `model` 不会出现在 request view 里
+- `request view` 是临时构造的，不会落盘
+
+#### C. 模型返回后保存的 assistant 消息
+
+如果模型返回了一段普通文本，同时附带 Anthropic thinking 信息，那么写回 session 的保存格式会是：
+
+```json
+{
+  "role": "assistant",
+  "content": [
+    {"type": "text", "text": "Hi! How can I help you today?"}
+  ],
+  "model": {
+    "profile": "xiaomi-anthropic",
+    "api_type": "anthropic",
+    "model_id": "mimo-v2.5-pro"
+  },
+  "provider_metadata": {
+    "xiaomi-anthropic": {
+      "thinking": "The user said hi...",
+      "signature": ""
+    }
+  }
+}
+```
+
+这里：
+
+- `content` 只保留通用语义文本
+- `provider_metadata[profile]` 保留这个 provider/profile 的专属 replay 信息
+
+### 1.2 工具调用时三种视图分别是什么
+
+假设用户输入：
+
+```text
+你有什么工具
+```
+
+#### A. 原始 user 消息 / 保存消息
+
+```json
+{
+  "role": "user",
+  "content": "你有什么工具",
+  "model": {
+    "profile": "xiaomi-anthropic",
+    "api_type": "anthropic",
+    "model_id": "mimo-v2.5-pro"
+  }
+}
+```
+
+#### B. assistant 返回 tool_use 后保存的消息
+
+```json
+{
+  "role": "assistant",
+  "content": [
+    {"type": "tool_use", "id": "call_123", "name": "list_tools", "input": {}}
+  ],
+  "model": {
+    "profile": "xiaomi-anthropic",
+    "api_type": "anthropic",
+    "model_id": "mimo-v2.5-pro"
+  },
+  "provider_metadata": {
+    "xiaomi-anthropic": {
+      "thinking": "The user is asking what tools are available...",
+      "signature": ""
+    }
+  }
+}
+```
+
+#### C. tool_result 保存消息
+
+工具执行完以后，runtime 会追加一条新的 `user` 消息：
+
+```json
+{
+  "role": "user",
+  "content": [
+    {
+      "type": "tool_result",
+      "tool_use_id": "call_123",
+      "content": "Available tools in this session: ..."
+    }
+  ],
+  "model": {
+    "profile": "xiaomi-anthropic",
+    "api_type": "anthropic",
+    "model_id": "mimo-v2.5-pro"
+  }
+}
+```
+
+#### D. 发给同模型的临时 request view
+
+如果当前目标模型仍然是 `xiaomi-anthropic`，那么上一条 assistant 的 request view 会被恢复成：
+
+```json
+{
+  "role": "assistant",
+  "content": [
+    {"type": "thinking", "thinking": "The user is asking what tools are available...", "signature": ""},
+    {"type": "tool_use", "id": "call_123", "name": "list_tools", "input": {}}
+  ]
+}
+```
+
+也就是说：
+
+- 保存时：thinking 不放在 `content` 里，而是放在 `provider_metadata`
+- 请求时：同模型 replay 再把 `provider_metadata` 里的 thinking 恢复成真正的 Anthropic `thinking` block
+
+这就是“原始消息 / 保存消息”和“临时 request view”最大的区别。
+
 ### 2. 开始一次 agent 请求
 
 进入：
@@ -348,6 +521,14 @@ src/mybot/llm/provider_policy.py
 3. 如果 `same_model(msg, target)` 为假：
    - 走 cross-provider downgrade
 
+这里的 `same_model` 判断的是：
+
+- `profile`
+- `api_type`
+- `model_id`
+
+三者是否完全相同。
+
 #### same-provider replay
 
 通用字段：
@@ -390,7 +571,7 @@ msg["provider_metadata"][target.profile]["signature"]
 }
 ```
 
-所以对 `xiaomi-anthropic` 来说，真正参与回放的是 `thinking/signature`，不是顶层 `reasoning_content`。
+所以对 `xiaomi-anthropic` 来说，真正参与回放的是 `thinking/signature`，而不是顶层 `reasoning_content`。
 
 #### cross-provider downgrade
 
@@ -416,6 +597,57 @@ msg["provider_metadata"][target.profile]["signature"]
   "content": "Previous model gpt/gpt-5.5 used tool `list_skills` with input {}."
 }
 ```
+
+也就是说，模型切换时真正发生的是：
+
+- **原始消息 / 保存消息**：不改
+- **临时 request view**：根据当前 `target` 重新生成
+
+同一条历史消息，在不同目标模型下会生成完全不同的 request view。
+
+### 4.1 同一条消息在切换模型前后分别长什么样
+
+假设 session 里存着这条 `gpt` 产生的 assistant 工具调用消息：
+
+```json
+{
+  "role": "assistant",
+  "content": [
+    {"type": "tool_use", "id": "call_abc", "name": "list_skills", "input": {}}
+  ],
+  "model": {
+    "profile": "gpt",
+    "api_type": "openai",
+    "model_id": "gpt-5.5"
+  }
+}
+```
+
+#### 当目标模型还是 `gpt`
+
+这条消息属于 same-provider/profile，所以 request view 会继续保留结构化工具协议：
+
+```json
+{
+  "role": "assistant",
+  "content": [
+    {"type": "tool_use", "id": "call_abc", "name": "list_skills", "input": {}}
+  ]
+}
+```
+
+#### 当目标模型切到 `xiaomi-anthropic`
+
+这条消息属于 foreign provider，所以 request view 不再保留结构化工具协议，而是降级成文本：
+
+```json
+{
+  "role": "user",
+  "content": "Previous model gpt/gpt-5.5 used tool `list_skills` with input {}."
+}
+```
+
+注意：session 里保存的原始消息完全没改，只是“发给当前模型时的临时视图”变了。
 
 foreign `tool_result` 同理，会变成一条文本说明。
 
@@ -494,10 +726,14 @@ src/mybot/llm/anthropic_adapter.py
 ```json
 provider_metadata[profile] = {
   "thinking": "...",
-  "signature": "...",
-  "reasoning_content": "..."
+  "signature": "..."
 }
 ```
+
+也就是说：
+
+- OpenAI-compatible：真实返回/使用 `reasoning_content`
+- Anthropic-compatible：真实返回/使用 `thinking/signature`
 
 ### 7. assistant 消息如何落盘
 
@@ -586,6 +822,23 @@ gpt -> xiaomi-anthropic
 4. 新 provider 只看到文本语义，而不是旧 provider 的协议结构
 
 这一步是为了避免像 `xiaomi-anthropic` 这类严格校验 thinking mode 的接口，因为 foreign provider 没有它要求的 thinking state 而直接报错。
+
+## 一句话总结当前实现
+
+当前 `mybot` 对“原始消息 / 保存消息 / 临时 request view”的处理方式可以总结为：
+
+```text
+原始消息 = 用户输入或模型返回时最先进入 session.messages 的结构
+保存消息 = SessionManager 落盘到 .jsonl 的结构（与原始消息基本一致）
+临时 request view = 每次请求前根据当前目标模型动态生成的、不会落盘的消息视图
+```
+
+模型切换时真正变化的不是原始历史，而是：
+
+```text
+同模型 -> request view 恢复本模型自己的协议字段
+跨模型 -> request view 只保留文本语义，丢弃旧模型的协议结构
+```
 
 ## 最终实用规则
 

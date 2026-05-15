@@ -8,18 +8,18 @@
 
 ## 核心源码入口
 
-| 方向 | 关键文件 | 作用 |
-| --- | --- | --- |
-| CLI 入口 | `src/mybot/cli/commands.py` | Typer 命令、Rich REPL、slash command、模型切换、服务启动 |
-| Agent 主循环 | `src/mybot/runtime/agent.py` | 模型请求、流式输出、工具调用循环、空响应重试 |
-| Prompt/配置 | `src/mybot/app/config.py`、`src/mybot/app/prompt.py` | 配置加载、模型档案、system prompt 组装 |
-| 工具系统 | `src/mybot/tools/registry.py`、`src/mybot/tools/schemas.py` | 工具 schema 和 handler 注册 |
-| LLM 适配 | `src/mybot/llm/adapter.py`、`src/mybot/llm/openai_adapter.py`、`src/mybot/llm/anthropic_adapter.py` | 统一不同 provider 的请求/响应格式 |
-| 会话 | `src/mybot/sessions/manager.py` | 多会话 JSONL 持久化、标题、历史恢复 |
-| 压缩 | `src/mybot/compaction/auto.py`、`src/mybot/compaction/micro.py`、`src/mybot/compaction/estimate.py` | 长会话上下文控制 |
-| 规划 | `src/mybot/planning/`、`src/mybot/cli/plan_handlers.py` | Plan/Build 双模式、结构化计划、进度推进 |
-| 远程 | `src/mybot/runtime/message_router.py`、`src/mybot/transports/qq.py`、`src/mybot/remote/service.py` | QQ 等远程消息入口 |
-| Eval | `src/mybot/eval/`、`eval/suites/` | task-based 评测框架 |
+| 方向        | 关键文件                                                                                              | 作用                                         |
+| --------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| CLI 入口    | `src/mybot/cli/commands.py`                                                                       | Typer 命令、Rich REPL、slash command、模型切换、服务启动 |
+| Agent 主循环 | `src/mybot/runtime/agent.py`                                                                      | 模型请求、流式输出、工具调用循环、空响应重试                     |
+| Prompt/配置 | `src/mybot/app/config.py`、`src/mybot/app/prompt.py`                                               | 配置加载、模型档案、system prompt 组装                 |
+| 工具系统      | `src/mybot/tools/registry.py`、`src/mybot/tools/schemas.py`                                        | 工具 schema 和 handler 注册                     |
+| LLM 适配    | `src/mybot/llm/adapter.py`、`src/mybot/llm/openai_adapter.py`、`src/mybot/llm/anthropic_adapter.py` | 统一不同 provider 的请求/响应格式                     |
+| 会话        | `src/mybot/sessions/manager.py`                                                                   | 多会话 JSONL 持久化、标题、历史恢复                      |
+| 压缩        | `src/mybot/compaction/auto.py`、`src/mybot/compaction/micro.py`、`src/mybot/compaction/estimate.py` | 长会话上下文控制                                   |
+| 规划        | `src/mybot/planning/`、`src/mybot/cli/plan_handlers.py`                                            | Plan/Build 双模式、结构化计划、进度推进                  |
+| 远程        | `src/mybot/runtime/message_router.py`、`src/mybot/transports/qq.py`、`src/mybot/remote/service.py`  | QQ 等远程消息入口                                 |
+| Eval      | `src/mybot/eval/`、`eval/suites/`                                                                  | task-based 评测框架                            |
 
 ## 一次请求的主流程
 
