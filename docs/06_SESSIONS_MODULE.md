@@ -33,7 +33,7 @@ class Session:
 重要字段：
 
 - `key`：会话唯一标识。CLI 可以是 uuid，远程可以是 `qq:private:<openid>`。
-- `messages`：Anthropic-style 的多轮消息历史。
+- `messages`：内部多轮消息历史，保存通用内容、来源模型和 provider 专属字段。
 - `metadata`：保存计划状态、滚动摘要前缀等扩展状态。
 - `last_consolidated`：记录压缩到哪条消息，避免重复摘要。
 - `title`：用于 UI 展示的短标题。
@@ -62,14 +62,37 @@ state_dir/sessions/<safe_key>.jsonl
 
 ## reasoning_content 持久化
 
-`_message_to_jsonable()` 会保留 `reasoning_content`：
+`_message_to_jsonable()` 会保留 `model` 和 `reasoning_content`：
 
 ```python
+if "model" in msg:
+    out["model"] = _to_jsonable(msg["model"])
 if "reasoning_content" in msg:
     out["reasoning_content"] = str(msg.get("reasoning_content") or "")
 ```
 
-这对 OpenAI-compatible thinking mode 很重要。某些 provider 要求后续多轮请求回传 assistant reasoning 内容。如果只保存在内存，不落盘，远程服务重启后恢复旧会话时会缺字段，导致 400。
+这对 thinking mode 很重要。某些 provider 要求后续多轮请求回传 assistant reasoning 内容。如果只保存在内存，不落盘，远程服务重启后恢复旧会话时会缺字段，导致 400。`model` 用来判断该字段是否属于当前目标模型：同模型才恢复，跨模型只传通用内容。
+
+## 模型来源与请求视图
+
+每条新消息都会记录来源模型：
+
+```json
+{
+  "profile": "xiaomi-anthropic",
+  "api_type": "anthropic",
+  "model_id": "mimo-v2.5-pro"
+}
+```
+
+原始 JSONL 历史保持完整，不会因为切换模型被改写。请求前由 `build_api_messages(session, target=...)` 生成临时 request view：
+
+- 默认只复制 `role/content`。
+- `content` 内只保留文本、工具调用和工具结果的通用字段。
+- 如果历史消息来源模型与当前目标模型一致，才恢复 `reasoning_content` 等专属字段。
+- 如果模型不同，专属字段留在 JSONL 里，但不发给当前 provider。
+
+这让同一个 session 可以在 OpenAI-compatible 和 Anthropic-compatible 模型之间切换，避免把一个接口的扩展字段发给另一个接口。
 
 ## 和其他模块的交互
 
@@ -83,12 +106,13 @@ if "reasoning_content" in msg:
 
 - 内存 cache + 磁盘 JSONL，兼顾运行效率和重启恢复。
 - 会话状态和历史摘要状态统一放在 `Session.metadata`。
+- 原始历史和请求视图分离，支持跨 provider 模型切换。
 - 远程会话 key 稳定，服务重启后同一 QQ 用户能继续同一上下文。
 - 会话文件名经过 sanitize，避免路径风险。
 
 ## 面试讲法
 
-> sessions 模块把 agent 的对话历史从进程内 list 升级成可持久化的多会话系统。每个 session 有 key、messages、metadata、title 和压缩游标，保存为 `state_dir/sessions/*.jsonl`。CLI 可以切换不同 session，远程 QQ 会根据用户 openid 生成稳定 session key。这个设计支持重启恢复，也为上下文压缩提供了 `last_consolidated` 和 rolling summary 的存储位置。
+> sessions 模块把 agent 的对话历史从进程内 list 升级成可持久化的多会话系统。每个 session 有 key、messages、metadata、title 和压缩游标，保存为 `state_dir/sessions/*.jsonl`。消息会记录来源模型并完整保存 provider 专属字段；请求时再生成当前模型可接受的 request view，支持在不同接口类型之间切换。
 
 ## 常见追问
 
@@ -110,10 +134,10 @@ IM 用户希望机器人记得上下文。固定 key 能让同一个用户或群
 
 ```jsonl
 {"_type":"metadata","created_at":...,"updated_at":...,"title":"...","metadata":{},"last_consolidated":0}
-{"role":"user","content":"帮我修复测试"}
-{"role":"assistant","content":[{"type":"text","text":"我先搜索测试..."}]}
-{"role":"assistant","content":[{"type":"tool_use","id":"...","name":"grep","input":{"pattern":"..."}}]}
-{"role":"user","content":[{"type":"tool_result","tool_use_id":"...","content":"..."}]}
+{"role":"user","content":"帮我修复测试","model":{"profile":"gpt","api_type":"openai","model_id":"gpt-5.5"}}
+{"role":"assistant","content":[{"type":"text","text":"我先搜索测试..."}],"model":{"profile":"gpt","api_type":"openai","model_id":"gpt-5.5"}}
+{"role":"assistant","content":[{"type":"tool_use","id":"...","name":"grep","input":{"pattern":"..."}}],"reasoning_content":"...","model":{"profile":"xiaomi-anthropic","api_type":"anthropic","model_id":"mimo-v2.5-pro"}}
+{"role":"user","content":[{"type":"tool_result","tool_use_id":"...","content":"..."}],"model":{"profile":"xiaomi-anthropic","api_type":"anthropic","model_id":"mimo-v2.5-pro"}}
 ```
 
 第一行 metadata 和后续 message 分离，便于快速列表展示，也便于逐行追加和排查。
@@ -167,7 +191,7 @@ key 经过 `safe_session_filename()` 转成文件名，避免特殊字符直接�
 
 ## 面试 1 分钟版本
 
-> 我用 `SessionManager` 管理多会话。`get_or_create()` 会先查内存 cache，再从 JSONL 文件加载，没有就创建空 session。每个 JSONL 第一行是 metadata，后面每行一条消息。metadata 保存压缩摘要、plan 状态等扩展信息；`last_consolidated` 记录压缩游标。远程消息会根据 transport 和用户/群生成稳定 key，因此服务重启后同一用户能继续同一会话。thinking mode 的 `reasoning_content` 也会落盘，避免恢复后 provider 要求回传时缺字段。
+> 我用 `SessionManager` 管理多会话。`get_or_create()` 会先查内存 cache，再从 JSONL 文件加载，没有就创建空 session。每个 JSONL 第一行是 metadata，后面每行一条消息。消息会保存来源模型和 reasoning 等专属字段，但请求时不会原样发送，而是按当前目标模型生成 request view：跨模型只传通用字段，同模型才恢复专属字段。
 
 ## 深挖追问：为什么 session 要保存完整工具调用历史
 

@@ -11,6 +11,8 @@ from mybot.compaction.auto import consolidate_session
 from mybot.compaction.estimate import count_input_tokens
 from mybot.compaction.micro import micro_compact
 from mybot.llm.adapter import LLMClient
+from mybot.llm.model_ref import ModelRef, model_ref_from_settings
+from mybot.llm.provider_policy import get_provider_policy
 from mybot.sessions import METADATA_CONSOLIDATED_PREFIX, Session, safe_session_filename
 
 log = logging.getLogger(__name__)
@@ -43,7 +45,20 @@ def _history_path_for_session(settings: Settings, session: Session) -> Path:
     return (settings.workdir / "history" / f"{safe_session_filename(session.key)}.md").resolve()
 
 
-def build_api_messages(session: Session) -> list:
+def normalize_message_for_target(msg: dict, *, target: ModelRef) -> dict:
+    policy = get_provider_policy(profile=target.profile, api_type=target.api_type)
+    return policy.prepare_message(msg=msg, target=target)
+
+
+def normalize_messages_for_target(messages: list[dict], *, target: ModelRef) -> list[dict]:
+    return [
+        normalize_message_for_target(msg, target=target)
+        for msg in messages
+        if isinstance(msg, dict) and msg.get("role") in ("user", "assistant")
+    ]
+
+
+def build_api_messages(session: Session, *, target: ModelRef) -> list:
     tail = session.messages[session.last_consolidated :]
     prefix = session.metadata.get(METADATA_CONSOLIDATED_PREFIX)
     if session.last_consolidated > 0 and prefix and str(prefix).strip():
@@ -51,12 +66,12 @@ def build_api_messages(session: Session) -> list:
             "Understood. The messages after this are the recent conversation, "
             "preserved verbatim."
         )
-        return [
+        return normalize_messages_for_target([
             {"role": "user", "content": str(prefix)},
             {"role": "assistant", "content": bridge},
             *list(tail),
-        ]
-    return list(tail)
+        ], target=target)
+    return normalize_messages_for_target(list(tail), target=target)
 
 
 def _ensure_context_under_threshold(
@@ -81,7 +96,8 @@ def _ensure_context_under_threshold(
     steps = 0
 
     while steps < max_steps:
-        api_messages = build_api_messages(session)
+        target = model_ref_from_settings(settings)
+        api_messages = build_api_messages(session, target=target)
         last_tokens = count_input_tokens(
             client,
             model_id=settings.model_id,
@@ -132,7 +148,7 @@ def _ensure_context_under_threshold(
             cur_k = max(min_k, cur_k // 2)
             continue
 
-        api_messages = build_api_messages(session)
+        api_messages = build_api_messages(session, target=target)
         last_tokens = count_input_tokens(
             client,
             model_id=settings.model_id,

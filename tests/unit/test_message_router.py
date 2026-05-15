@@ -191,7 +191,11 @@ def test_router_runs_agent_and_returns_last_assistant_text(settings, tmp_state_d
 
     assert reply == ReplyPayload(text="done remotely", image_paths=())
     assert session.title == "open browser"
-    assert session.messages[0] == {"role": "user", "content": "open browser"}
+    assert session.messages[0] == {
+        "role": "user",
+        "content": "open browser",
+        "model": {"profile": "default", "api_type": "anthropic", "model_id": "fake-model"},
+    }
     assert session.messages[-1]["role"] == "assistant"
 
 

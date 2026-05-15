@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 from mybot.app.config import Settings
 from mybot.llm.adapter import LLMClient
+from mybot.llm.model_ref import model_ref_from_settings
 from mybot.app.logging_setup import log_tool_event
 
 log = logging.getLogger(__name__)
@@ -50,7 +51,8 @@ class SubagentManager:
         self._max_tool_result_chars = max_tool_result_chars
 
     def run(self, prompt: str) -> str:
-        sub_messages: list = [{"role": "user", "content": prompt}]
+        model_ref = model_ref_from_settings(self._settings).to_dict()
+        sub_messages: list = [{"role": "user", "content": prompt, "model": model_ref}]
         response = None
         for _ in range(self._max_tool_rounds):
             response = self._client.create(
@@ -60,9 +62,9 @@ class SubagentManager:
                 tools=self._child_tools,
                 max_tokens=65536,
             )
-            assistant_msg = {"role": "assistant", "content": [b.to_dict() for b in response.content]}
-            if response.reasoning_content:
-                assistant_msg["reasoning_content"] = response.reasoning_content
+            assistant_msg = {"role": "assistant", "content": [b.to_dict() for b in response.content], "model": model_ref}
+            if response.provider_metadata:
+                assistant_msg["provider_metadata"] = response.provider_metadata
             sub_messages.append(assistant_msg)
             if response.stop_reason != "tool_use":
                 break
@@ -108,7 +110,7 @@ class SubagentManager:
                         "content": returned_output,
                     }
                 )
-            sub_messages.append({"role": "user", "content": results})
+            sub_messages.append({"role": "user", "content": results, "model": model_ref})
 
         if response is None:
             return "(no summary)"

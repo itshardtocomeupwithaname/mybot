@@ -10,5 +10,5 @@ from mybot.llm.openai_adapter import OpenAIAdapter
 
 def create_llm_client(settings: Settings) -> LLMClient:
     if settings.api_type == "openai":
-        return OpenAIAdapter(api_key=settings.api_key, base_url=settings.base_url)
-    return AnthropicAdapter(api_key=settings.api_key, base_url=settings.base_url)
+        return OpenAIAdapter(api_key=settings.api_key, base_url=settings.base_url, profile=settings.active_model)
+    return AnthropicAdapter(api_key=settings.api_key, base_url=settings.base_url, profile=settings.active_model)

@@ -6,7 +6,8 @@ from mybot.cli import commands
 
 
 class FakeClient:
-    pass
+    def __init__(self, *, profile=None):
+        self.profile = profile
 
 
 def _write_config(path: Path) -> None:
@@ -38,7 +39,7 @@ def _write_config(path: Path) -> None:
 def test_handle_slash_model_number_switches_and_reloads_runtime(tmp_path: Path, monkeypatch):
     cfg = tmp_path / "config.json"
     _write_config(cfg)
-    monkeypatch.setattr(commands, "create_llm_client", lambda settings: FakeClient())
+    monkeypatch.setattr(commands, "create_llm_client", lambda settings: FakeClient(profile=settings.active_model))
     monkeypatch.setattr(commands, "build_tool_registry", lambda settings, client, mcp_manager=None: ({"x": object()}, [{"name": "x"}]))
     monkeypatch.setattr(commands.Prompt, "ask", lambda *args, **kwargs: "2")
 
@@ -53,6 +54,7 @@ def test_handle_slash_model_number_switches_and_reloads_runtime(tmp_path: Path, 
     assert settings.api_type == "openai"
     assert settings.model_id == "gpt-4o-mini"
     assert isinstance(client, FakeClient)
+    assert client.profile == "gpt"
     assert handlers
     assert tools == [{"name": "x"}]
     assert tracker.model_id == "gpt-4o-mini"
@@ -82,7 +84,7 @@ def test_handle_slash_model_rejects_out_of_range_number(tmp_path: Path, monkeypa
 def test_handle_slash_model_add_reloads_runtime(tmp_path: Path, monkeypatch):
     cfg = tmp_path / "config.json"
     _write_config(cfg)
-    monkeypatch.setattr(commands, "create_llm_client", lambda settings: FakeClient())
+    monkeypatch.setattr(commands, "create_llm_client", lambda settings: FakeClient(profile=settings.active_model))
     monkeypatch.setattr(commands, "build_tool_registry", lambda settings, client, mcp_manager=None: ({"x": object()}, [{"name": "x"}]))
     monkeypatch.setattr(commands.Prompt, "ask", lambda *args, **kwargs: "add")
 

@@ -13,6 +13,7 @@ from rich.console import Console
 from mybot.app.config import Settings
 from mybot.app.logging_setup import log_tool_event
 from mybot.llm.adapter import LLMClient, LLMResponse
+from mybot.llm.model_ref import model_ref_from_settings
 from mybot.runtime.agent_context import _ensure_context_under_threshold, _truncate_tool_result
 from mybot.runtime.tool_ui import render_tool_finish, render_tool_start
 from mybot.sessions import Session
@@ -143,7 +144,7 @@ def _execute_tool_blocks(
             }
         )
 
-    session.messages.append({"role": "user", "content": results})
+    session.messages.append({"role": "user", "content": results, "model": model_ref_from_settings(settings).to_dict()})
 
     if manual_compact:
         log.info("manual compact → adaptive consolidate")

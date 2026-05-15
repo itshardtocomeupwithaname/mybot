@@ -10,6 +10,7 @@ from rich.console import Console
 
 from mybot.app.config import Settings
 from mybot.llm.adapter import ContextLimitError, LLMClient, LLMResponse, LLMStream, TextBlock
+from mybot.llm.model_ref import model_ref_from_settings
 from mybot.runtime.agent_context import (
     _prepare_request_context,
     _truncate_all_tool_results,
@@ -102,7 +103,8 @@ def _handle_stream_request(
         tools=tools,
         history_path=history_path,
     )
-    api_messages = build_api_messages(session)
+    target = model_ref_from_settings(settings)
+    api_messages = build_api_messages(session, target=target)
 
     try:
         stream = client.stream_create(
@@ -141,7 +143,7 @@ def _handle_stream_request(
             history_path=history_path,
             override_token_threshold=emergency,
         )
-        api_messages = build_api_messages(session)
+        api_messages = build_api_messages(session, target=target)
         try:
             stream = client.stream_create(
                 model=settings.model_id,
@@ -171,7 +173,7 @@ def _handle_stream_request(
                 history_path=history_path,
                 override_token_threshold=emergency,
             )
-            api_messages = build_api_messages(session)
+            api_messages = build_api_messages(session, target=target)
             stream = client.stream_create(
                 model=settings.model_id,
                 system=system,

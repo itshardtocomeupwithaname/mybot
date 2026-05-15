@@ -1,4 +1,5 @@
 from mybot.runtime.agent import build_api_messages
+from mybot.llm.model_ref import ModelRef
 from mybot.llm.openai_adapter import _anthropic_to_openai_messages
 from mybot.sessions import METADATA_CONSOLIDATED_PREFIX, Session
 
@@ -7,7 +8,7 @@ def test_build_api_messages_without_consolidated_prefix_returns_tail_only():
     session = Session.empty("chat-1")
     session.messages = [{"role": "user", "content": "hello"}]
 
-    result = build_api_messages(session)
+    result = build_api_messages(session, target=ModelRef("p", "openai", "m"))
 
     assert result == [{"role": "user", "content": "hello"}]
 
@@ -22,7 +23,7 @@ def test_build_api_messages_with_consolidated_prefix_inserts_bridge():
     session.last_consolidated = 2
     session.metadata[METADATA_CONSOLIDATED_PREFIX] = "summary text"
 
-    result = build_api_messages(session)
+    result = build_api_messages(session, target=ModelRef("p", "openai", "m"))
 
     assert result[0] == {"role": "user", "content": "summary text"}
     assert result[1]["role"] == "assistant"

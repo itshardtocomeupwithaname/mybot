@@ -13,6 +13,7 @@ from rich.console import Console
 
 from mybot.app.config import Settings
 from mybot.llm.adapter import LLMClient
+from mybot.llm.model_ref import model_ref_from_settings
 from mybot.runtime.agent_context import (
     _history_path_for_session,
     _prepare_request_context,
@@ -79,9 +80,13 @@ def agent_loop(
             tracker.add(response.usage)
         if response.content:
             empty_response_retries = 0
-            assistant_msg = {"role": "assistant", "content": [b.to_dict() for b in response.content]}
-            if response.reasoning_content:
-                assistant_msg["reasoning_content"] = response.reasoning_content
+            assistant_msg = {
+                "role": "assistant",
+                "content": [b.to_dict() for b in response.content],
+                "model": model_ref_from_settings(settings).to_dict(),
+            }
+            if response.provider_metadata:
+                assistant_msg["provider_metadata"] = response.provider_metadata
             messages.append(assistant_msg)
         elif not interrupted:
             if empty_response_retries < _EMPTY_ASSISTANT_RETRY_LIMIT:

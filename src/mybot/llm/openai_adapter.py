@@ -151,7 +151,7 @@ def _tools_to_openai(tools: list[dict]) -> list[dict]:
     ]
 
 
-def _openai_response_to_llm(response: Any) -> LLMResponse:
+def _openai_response_to_llm(response: Any, *, profile: str | None = None) -> LLMResponse:
     """Convert OpenAI chat completion response to LLMResponse."""
     choice = response.choices[0]
     msg = choice.message
@@ -178,12 +178,21 @@ def _openai_response_to_llm(response: Any) -> LLMResponse:
         output_tokens=getattr(usage_obj, "completion_tokens", None) if usage_obj is not None else None,
     )
     reasoning = _get_reasoning_content(msg)
-    return LLMResponse(content=blocks, stop_reason=stop, usage=usage, reasoning_content=reasoning)
+    provider_metadata = {}
+    if profile and reasoning is not None:
+        provider_metadata[profile] = {"reasoning_content": reasoning}
+    return LLMResponse(
+        content=blocks,
+        stop_reason=stop,
+        usage=usage,
+        reasoning_content=reasoning,
+        provider_metadata=provider_metadata,
+    )
 
 
 class _OpenAIStream(LLMStream):
 
-    def __init__(self, response_iter: Any) -> None:
+    def __init__(self, response_iter: Any, *, profile: str | None = None) -> None:
         self._raw_iter = response_iter
         self._text_parts: list[str] = []
         self._tool_call_buffers: dict[int, dict[str, Any]] = {}
@@ -191,6 +200,7 @@ class _OpenAIStream(LLMStream):
         self._consumed = False
         self._usage: TokenUsage = TokenUsage()
         self._reasoning_parts: list[str] = []
+        self._profile = profile
 
     @property
     def text_stream(self) -> Iterator[str]:
@@ -262,7 +272,16 @@ class _OpenAIStream(LLMStream):
 
         stop = "tool_use" if self._finish_reason == "tool_calls" else "end_turn"
         reasoning = "".join(self._reasoning_parts) or None
-        return LLMResponse(content=blocks, stop_reason=stop, usage=self._usage, reasoning_content=reasoning)
+        provider_metadata = {}
+        if self._profile and reasoning is not None:
+            provider_metadata[self._profile] = {"reasoning_content": reasoning}
+        return LLMResponse(
+            content=blocks,
+            stop_reason=stop,
+            usage=self._usage,
+            reasoning_content=reasoning,
+            provider_metadata=provider_metadata,
+        )
 
 
 def _extract_openai_usage_fallback(stream_obj: Any) -> TokenUsage | None:
@@ -298,13 +317,14 @@ def _parse_openai_context_cap(exc: BaseException) -> int | None:
 
 class OpenAIAdapter(LLMClient):
 
-    def __init__(self, *, api_key: str, base_url: str | None = None) -> None:
+    def __init__(self, *, api_key: str, base_url: str | None = None, profile: str | None = None) -> None:
         from openai import OpenAI
 
         kwargs: dict[str, Any] = {"api_key": api_key}
         if base_url:
             kwargs["base_url"] = base_url
         self._client = OpenAI(**kwargs)
+        self._profile = profile
 
     def stream_create(
         self,
@@ -338,7 +358,7 @@ class OpenAIAdapter(LLMClient):
                     str(exc), reported_cap=_parse_openai_context_cap(exc)
                 ) from exc
             raise
-        return _OpenAIStream(response)
+        return _OpenAIStream(response, profile=self._profile)
 
     def create(
         self,
@@ -371,7 +391,7 @@ class OpenAIAdapter(LLMClient):
                     str(exc), reported_cap=_parse_openai_context_cap(exc)
                 ) from exc
             raise
-        return _openai_response_to_llm(response)
+        return _openai_response_to_llm(response, profile=self._profile)
 
     def count_tokens(
         self,

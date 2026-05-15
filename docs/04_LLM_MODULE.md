@@ -14,6 +14,7 @@
 | `src/mybot/llm/anthropic_adapter.py` | Anthropic Messages API 适配 |
 | `src/mybot/llm/openai_adapter.py` | OpenAI-compatible API 适配，含工具调用格式转换和 usage 提取 |
 | `src/mybot/llm/client.py` | 根据 `settings.api_type` 创建具体 client |
+| `src/mybot/llm/model_ref.py` | 记录消息来源模型，用于模型切换时隔离专属字段 |
 
 ## 统一数据结构
 
@@ -82,15 +83,26 @@ delay = min(base_delay * (2 ** attempt), _RATE_LIMIT_MAX_DELAY) + random.uniform
 
 ## reasoning_content 兼容
 
-`LLMResponse` 增加 `reasoning_content` 是为了兼容 thinking mode 模型。关键点：
+`LLMResponse` 增加 `reasoning_content` 是为了兼容 thinking mode 模型。`reasoning_content` 不是 OpenAI 专属；某些 Anthropic-compatible 网关也会要求在工具调用后原样回传。关键点：
 
 - 非流式响应中提取 reasoning 字段。
 - 流式响应中收集 delta reasoning 字段。
 - assistant 消息保存到 session 时保留该字段。
-- OpenAI 请求转换时把历史 reasoning 字段回传。
-- 对含工具调用但缺 reasoning 的历史，在请求转换时补 `reasoning_content: ""`。
+- 每条消息记录来源模型，后续只在同模型请求视图里恢复该字段。
+- 跨模型或跨接口时不回传 reasoning 字段，避免把旧 provider 的专属字段发给新 provider。
 
 这个问题很适合面试讲“真实 provider 兼容性”：同样是 OpenAI-compatible，不同厂商会有扩展字段和校验规则。
+
+## 模型切换隔离
+
+请求模型前不会直接发送原始 `session.messages`。Runtime 会先根据当前模型生成临时 request view：
+
+1. 原始历史完整保存，包括 `model`、`reasoning_content` 等字段。
+2. `build_api_messages(session, target=...)` 只复制通用字段 `role/content`。
+3. 如果历史消息来源模型和当前目标模型一致，再恢复该消息自己的专属字段，如 `reasoning_content`。
+4. 如果模型不同，只传通用对话内容和工具结果。
+
+这样可以在同一会话内从 OpenAI-compatible 切到 Anthropic-compatible，再切回原模型。跨模型时不会泄露专属字段，切回原模型时也不会丢失它需要的 metadata。
 
 ## 和其他模块的交互
 
@@ -106,11 +118,11 @@ delay = min(base_delay * (2 ** attempt), _RATE_LIMIT_MAX_DELAY) + random.uniform
 - 支持 Anthropic 和 OpenAI-compatible 两类协议。
 - 统一 usage 统计，支持缺失时明确 unavailable。
 - 把限流重试做在 adapter 层，上层业务无需重复处理。
-- 针对 thinking mode 的 `reasoning_content` 做跨响应、内存和持久化三层兼容。
+- 针对 thinking mode 的 `reasoning_content` 做跨响应、内存、持久化和同模型 request view 恢复。
 
 ## 面试讲法
 
-> LLM 模块的核心是适配层。我定义了统一的 `LLMClient` 接口和 `LLMResponse` 数据结构，agent loop 只处理文本块和工具调用块，不关心底层是 Anthropic 还是 OpenAI-compatible。OpenAI-compatible 这边处理了很多工程细节，比如 tool_calls 和 tool_use 互转、usage 字段 fallback、429 指数退避，以及 DeepSeek/小米 thinking mode 的 `reasoning_content` 回传问题。
+> LLM 模块的核心是适配层。我定义了统一的 `LLMClient` 接口和 `LLMResponse` 数据结构，agent loop 只处理文本块和工具调用块，不关心底层是 Anthropic 还是 OpenAI-compatible。模型切换时不会原样复用历史，而是基于消息来源模型生成 request view：跨模型只传通用字段，同模型才恢复 `reasoning_content` 这类专属字段。
 
 ## 常见追问
 
@@ -124,7 +136,7 @@ delay = min(base_delay * (2 ** attempt), _RATE_LIMIT_MAX_DELAY) + random.uniform
 
 ### reasoning_content 为什么要落盘？
 
-远程会话或 CLI 切回旧 session 时会从 JSONL 恢复历史。如果只存在内存里，进程重启后后续请求缺字段，thinking mode provider 可能直接 400。
+远程会话或 CLI 切回旧 session 时会从 JSONL 恢复历史。如果只存在内存里，进程重启后同模型继续工具调用可能缺字段，thinking mode provider 会直接 400。落盘后，runtime 仍然只会在同模型请求视图里恢复它，不会跨模型乱传。
 
 ## Anthropic 与 OpenAI-compatible 的主要差异
 
@@ -136,7 +148,7 @@ delay = min(base_delay * (2 ** attempt), _RATE_LIMIT_MAX_DELAY) + random.uniform
 | 工具调用 | `tool_use` block | `tool_calls` | 统一成 `ToolUseBlock` |
 | 工具结果 | user message 中的 `tool_result` | role=tool 或兼容格式 | 转换历史消息格式 |
 | usage | Anthropic usage 字段 | 不同 provider 位置可能不同 | 统一成 `TokenUsage` |
-| 推理字段 | 通常无 `reasoning_content` | 部分 thinking model 要求回传 | 保存在 `LLMResponse.reasoning_content` |
+| 推理字段 | 部分兼容网关可能要求回传 | 部分 thinking model 要求回传 | 保存在 `LLMResponse.reasoning_content`，同模型恢复 |
 
 这张表能帮助面试官快速理解 adapter 的必要性。
 
@@ -178,7 +190,7 @@ thinking mode 兼容可以按“三层边界”讲：
 
 1. Provider response -> `LLMResponse`：adapter 必须从属性、`model_extra` 或 dict 中提取 `reasoning_content`。
 2. `LLMResponse` -> session：agent 保存 assistant message 时要写入 `reasoning_content`。
-3. session -> next request：OpenAI 转换层要把历史 reasoning 字段回传。
+3. session -> next request：request view 判断同模型后才把历史 reasoning 字段回传。
 
 任意一层漏掉，都可能在后续请求中触发 provider 400。
 

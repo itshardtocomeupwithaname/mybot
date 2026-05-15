@@ -52,6 +52,15 @@ def test_openai_response_to_llm_keeps_reasoning_content():
     assert llm.reasoning_content == "thinking..."
 
 
+def test_openai_response_to_llm_writes_provider_metadata():
+    response = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="ok", tool_calls=[], reasoning_content="thinking..."), finish_reason="stop")],
+        usage=SimpleNamespace(prompt_tokens=1, completion_tokens=2),
+    )
+    llm = _openai_response_to_llm(response, profile="xiaomi-openai")
+    assert llm.provider_metadata == {"xiaomi-openai": {"reasoning_content": "thinking..."}}
+
+
 def test_openai_response_to_llm_reads_reasoning_content_from_model_extra():
     response = SimpleNamespace(
         choices=[
@@ -88,10 +97,11 @@ def test_openai_stream_collects_reasoning_content():
         choices=[SimpleNamespace(delta=SimpleNamespace(content="", tool_calls=None, reasoning_content=" step2"), finish_reason="stop")],
         usage=None,
     )
-    stream = _OpenAIStream(iter([chunk, chunk2]))
+    stream = _OpenAIStream(iter([chunk, chunk2]), profile="xiaomi-openai")
     "".join(stream.text_stream)
     response = stream.get_final_response()
     assert response.reasoning_content == "step1 step2"
+    assert response.provider_metadata == {"xiaomi-openai": {"reasoning_content": "step1 step2"}}
 
 
 def test_openai_stream_collects_reasoning_content_from_model_extra():

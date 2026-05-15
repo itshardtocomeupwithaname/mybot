@@ -34,6 +34,7 @@ from mybot.app.config import (
 )
 from mybot.app.doctor import format_doctor_report, run_doctor
 from mybot.llm.client import create_llm_client
+from mybot.llm.model_ref import model_ref_from_settings
 from mybot.app.logging_setup import setup_logging
 from mybot.remote.mcp_manager import MCPManager
 from mybot.remote.service import run_service
@@ -495,7 +496,7 @@ def _run_repl(cfg_path: Path) -> None:
             if active_step_block:
                 system = system + "\n\n" + active_step_block
 
-            history.append({"role": "user", "content": query})
+            history.append({"role": "user", "content": query, "model": model_ref_from_settings(settings).to_dict()})
             if len(history) == 1 and session.title == DEFAULT_SESSION_TITLE:
                 session.title = clip_session_title(query)
 

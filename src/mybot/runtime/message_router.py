@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Callable
 
 from mybot.llm.client import create_llm_client
+from mybot.llm.model_ref import model_ref_from_settings
 from mybot.runtime.agent import ToolEvent, agent_loop
 from mybot.app.config import Settings
 from mybot.app.prompt import system_prompt
@@ -153,7 +154,7 @@ class MessageRouter:
             mode=self._tool_event_mode,
         )
 
-        session.messages.append({"role": "user", "content": text})
+        session.messages.append({"role": "user", "content": text, "model": model_ref_from_settings(self._settings).to_dict()})
         if len(session.messages) == 1 and session.title == DEFAULT_SESSION_TITLE:
             session.title = clip_session_title(text)
 
@@ -170,7 +171,7 @@ class MessageRouter:
                 tool_event_callback=tool_event_callback,
             )
         except Exception:
-            if session.messages and session.messages[-1] == {"role": "user", "content": text}:
+            if session.messages and session.messages[-1].get("role") == "user" and session.messages[-1].get("content") == text:
                 session.messages.pop()
             self._session_manager.save(session)
             raise

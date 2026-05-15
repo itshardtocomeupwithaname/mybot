@@ -23,15 +23,15 @@ def test_session_manager_preserves_reasoning_content(tmp_state_dir: Path):
         {
             "role": "assistant",
             "content": [{"type": "text", "text": "world"}],
-            "reasoning_content": "thinking...",
+            "provider_metadata": {"openai": {"reasoning_content": "thinking..."}},
         }
     )
 
     manager.save(session)
     reloaded = manager.load_fresh("chat-reasoning")
 
-    assert reloaded.messages[1]["reasoning_content"] == "thinking..."
-    assert "reasoning_content" in manager.path_for_key("chat-reasoning").read_text(encoding="utf-8")
+    assert reloaded.messages[1]["provider_metadata"] == {"openai": {"reasoning_content": "thinking..."}}
+    assert '"provider_metadata": {"openai": {"reasoning_content": "thinking..."}}' in manager.path_for_key("chat-reasoning").read_text(encoding="utf-8")
 
 
 def test_session_manager_preserves_empty_reasoning_content(tmp_state_dir: Path):
@@ -41,15 +41,66 @@ def test_session_manager_preserves_empty_reasoning_content(tmp_state_dir: Path):
         {
             "role": "assistant",
             "content": [{"type": "tool_use", "id": "call-1", "name": "list_tools", "input": {}}],
-            "reasoning_content": "",
+            "provider_metadata": {"openai": {"reasoning_content": ""}},
         }
     )
 
     manager.save(session)
     reloaded = manager.load_fresh("chat-empty-reasoning")
 
-    assert reloaded.messages[0]["reasoning_content"] == ""
-    assert '"reasoning_content": ""' in manager.path_for_key("chat-empty-reasoning").read_text(encoding="utf-8")
+    assert reloaded.messages[0]["provider_metadata"] == {"openai": {"reasoning_content": ""}}
+    assert '"provider_metadata": {"openai": {"reasoning_content": ""}}' in manager.path_for_key("chat-empty-reasoning").read_text(encoding="utf-8")
+
+
+def test_session_manager_preserves_model_ref(tmp_state_dir: Path):
+    manager = SessionManager(tmp_state_dir)
+    session = manager.get_or_create("chat-model-ref")
+    session.messages.append(
+        {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "world"}],
+            "model": {"profile": "xiaomi-anthropic", "api_type": "anthropic", "model_id": "mimo-v2.5-pro"},
+        }
+    )
+
+    manager.save(session)
+    reloaded = manager.load_fresh("chat-model-ref")
+
+    assert reloaded.messages[0]["model"] == {
+        "profile": "xiaomi-anthropic",
+        "api_type": "anthropic",
+        "model_id": "mimo-v2.5-pro",
+    }
+
+
+def test_session_manager_preserves_provider_metadata(tmp_state_dir: Path):
+    manager = SessionManager(tmp_state_dir)
+    session = manager.get_or_create("chat-provider-metadata")
+    session.messages.append(
+        {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "world"}],
+            "model": {"profile": "xiaomi-anthropic", "api_type": "anthropic", "model_id": "mimo-v2.5-pro"},
+            "provider_metadata": {
+                "xiaomi-anthropic": {
+                    "reasoning_content": "thinking",
+                    "thinking": "step1",
+                    "signature": "sig",
+                }
+            },
+        }
+    )
+
+    manager.save(session)
+    reloaded = manager.load_fresh("chat-provider-metadata")
+
+    assert reloaded.messages[0]["provider_metadata"] == {
+        "xiaomi-anthropic": {
+            "reasoning_content": "thinking",
+            "thinking": "step1",
+            "signature": "sig",
+        }
+    }
 
 
 def test_session_manager_delete_removes_session_and_history(tmp_state_dir: Path):
