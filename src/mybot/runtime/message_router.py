@@ -10,6 +10,7 @@ from mybot.llm.model_ref import model_ref_from_settings
 from mybot.runtime.agent import ToolEvent, agent_loop
 from mybot.runtime.bash_approval import (
     PENDING_BASH_APPROVAL_KEY,
+    build_approval_continuation_text,
     format_pending_approval_reminder,
     is_approval_reply,
     is_rejection_reply,
@@ -219,9 +220,55 @@ class MessageRouter:
                 approval_override=True,
             )
             session.metadata.pop(PENDING_BASH_APPROVAL_KEY, None)
-            reply_text = str(output)
-            session.messages.append({"role": "assistant", "content": [{"type": "text", "text": reply_text}], "model": model_ref_from_settings(self._settings).to_dict()})
-            return ReplyPayload(text=reply_text)
+            tool_use_id = str(pending.get("tool_use_id") or "")
+            if tool_use_id:
+                session.messages.append(
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": tool_use_id,
+                                "content": str(output),
+                            }
+                        ],
+                        "model": model_ref_from_settings(self._settings).to_dict(),
+                    }
+                )
+            continuation_text = build_approval_continuation_text(pending, str(output))
+            session.messages.append(
+                {
+                    "role": "user",
+                    "content": continuation_text,
+                    "model": model_ref_from_settings(self._settings).to_dict(),
+                }
+            )
+            start_index = len(session.messages)
+            system = system_prompt(self._settings, mcp_tools=self._mcp_tools)
+            tracker = self._tracker_factory() if self._tracker_factory is not None else None
+            self._run_agent(
+                session,
+                settings=self._settings,
+                client=self._client,
+                system=system,
+                tool_handlers=self._tool_handlers,
+                tools=self._tools,
+                console=None,
+                tracker=tracker,
+                tool_event_callback=None,
+            )
+            reply_text = extract_last_assistant_text(session)
+            image_paths, total_images = extract_screenshot_paths(
+                session.messages[start_index:],
+                workdir=self._settings.workdir,
+                max_images=self._max_reply_images,
+            )
+            if total_images > len(image_paths):
+                reply_text = (
+                    reply_text.rstrip()
+                    + f"\n\n本轮生成了 {total_images} 张截图，已发送前 {len(image_paths)} 张，其余保存在本地工作区。"
+                )
+            return ReplyPayload(text=reply_text, image_paths=tuple(image_paths))
         if is_rejection_reply(text):
             session.messages.append({"role": "user", "content": text, "model": model_ref_from_settings(self._settings).to_dict()})
             session.metadata.pop(PENDING_BASH_APPROVAL_KEY, None)

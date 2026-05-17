@@ -64,6 +64,8 @@ def pending_approval_from_payload(payload: dict[str, Any]) -> dict[str, Any]:
         "categories": list(payload.get("categories") or []),
         "reasons": list(payload.get("reasons") or []),
         "created_at": payload.get("created_at"),
+        "tool_use_id": str(payload.get("tool_use_id") or ""),
+        "request_summary": str(payload.get("request_summary") or ""),
     }
 
 
@@ -73,6 +75,21 @@ def format_pending_approval_reminder(payload: dict[str, Any]) -> str:
         "当前有待审批的 bash 命令。\n\n"
         f"command: {command}\n\n"
         "请回复“批准”继续执行，或回复“拒绝”取消。"
+    )
+
+
+def build_approval_continuation_text(payload: dict[str, Any], output: str) -> str:
+    command = str(payload.get("command") or "")
+    categories = ", ".join(str(x) for x in payload.get("categories") or []) or "unknown"
+    output_text = str(output or "").strip() or "(no output)"
+    return (
+        "The user approved the pending bash command and it has now been executed. "
+        "Continue the original task from this result. "
+        "If the command appears successful, summarize the outcome clearly for the user. "
+        "If additional verification is needed, do it now.\n\n"
+        f"command: {command}\n"
+        f"risk: {categories}\n"
+        f"output:\n{output_text}"
     )
 
 

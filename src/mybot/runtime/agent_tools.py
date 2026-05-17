@@ -106,6 +106,7 @@ def _execute_tool_blocks(
                     if payload is not None:
                         output, status, error_message, stop_agent, assistant_text = _handle_bash_payload(
                             payload=payload,
+                            tool_use_id=block.id,
                             tool_input=tool_input,
                             handler=handler,
                             console=console,
@@ -193,6 +194,7 @@ def _execute_tool_blocks(
 def _handle_bash_payload(
     *,
     payload: dict[str, Any],
+    tool_use_id: str,
     tool_input: dict[str, Any],
     handler: Callable[..., str],
     console: Console | None,
@@ -211,6 +213,7 @@ def _handle_bash_payload(
                 return approved_output, "success", None, False, None
             declined = "User declined bash command execution"
             return declined, "success", None, False, None
+        payload = {**payload, "tool_use_id": tool_use_id}
         session.metadata[PENDING_BASH_APPROVAL_KEY] = pending_approval_from_payload(payload)
         text = format_approval_request_text(payload)
         return text, "success", None, True, text

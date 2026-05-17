@@ -210,7 +210,18 @@ def test_router_pending_bash_approval_executes_on_approve(settings, tmp_state_di
         "categories": ["delete"],
         "reasons": ["recursive delete command detected"],
         "created_at": 1.0,
+        "tool_use_id": "tool-1",
+        "request_summary": "continue",
     }
+
+    def fake_run_agent(session, **_kwargs):
+        session.messages.append(
+            {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "端口已添加，建议继续验证防火墙规则。"}],
+            }
+        )
+
     router = MessageRouter(
         settings=settings,
         client=None,
@@ -220,12 +231,20 @@ def test_router_pending_bash_approval_executes_on_approve(settings, tmp_state_di
         },
         tools=[],
         allowed_users={"user-1"},
+        run_agent=fake_run_agent,
     )
 
     reply = router.handle_message(IncomingMessage("qq", "conv-1", "user-1", "批准"))
 
-    assert reply.text == "approved:rm -rf build:True"
-    assert PENDING_BASH_APPROVAL_KEY not in manager.get_or_create("qq:private:user-1").metadata
+    session = manager.get_or_create("qq:private:user-1")
+
+    assert reply.text == "端口已添加，建议继续验证防火墙规则。"
+    assert PENDING_BASH_APPROVAL_KEY not in session.metadata
+    assert session.messages[-3]["content"][0]["type"] == "tool_result"
+    assert session.messages[-3]["content"][0]["tool_use_id"] == "tool-1"
+    assert session.messages[-3]["content"][0]["content"] == "approved:rm -rf build:True"
+    assert "Continue the original task from this result" in session.messages[-2]["content"]
+    assert session.messages[-1]["role"] == "assistant"
 
 
 def test_router_pending_bash_approval_rejects_on_cancel(settings, tmp_state_dir):
@@ -238,6 +257,8 @@ def test_router_pending_bash_approval_rejects_on_cancel(settings, tmp_state_dir)
         "categories": ["delete"],
         "reasons": ["recursive delete command detected"],
         "created_at": 1.0,
+        "tool_use_id": "tool-1",
+        "request_summary": "continue",
     }
     router = MessageRouter(
         settings=settings,
@@ -264,6 +285,8 @@ def test_router_pending_bash_approval_requires_explicit_reply(settings, tmp_stat
         "categories": ["delete"],
         "reasons": ["recursive delete command detected"],
         "created_at": 1.0,
+        "tool_use_id": "tool-1",
+        "request_summary": "continue",
     }
     router = MessageRouter(
         settings=settings,
