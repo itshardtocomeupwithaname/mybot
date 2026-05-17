@@ -109,7 +109,7 @@ def agent_loop(
             else:
                 print()
 
-        _execute_tool_blocks(
+        tool_result = _execute_tool_blocks(
             response=response,
             session=session,
             settings=settings,
@@ -121,3 +121,12 @@ def agent_loop(
             console=console,
             tool_event_callback=tool_event_callback,
         )
+        if tool_result.stop_agent:
+            session.messages.append(
+                {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": tool_result.assistant_text or ""}],
+                    "model": model_ref_from_settings(settings).to_dict(),
+                }
+            )
+            return

@@ -3,11 +3,39 @@ import json
 from pathlib import Path
 
 from mybot.tools.bg_registry import load_registry
+from mybot.tools.command_risk import assess_command_risk
 from mybot.tools.shell import run_bash
 
 
-def test_run_bash_blocks_dangerous_command(tmp_workdir):
-    assert run_bash("sudo rm -rf /", tmp_workdir) == "Error: Dangerous command blocked"
+def test_assess_command_risk_flags_linux_delete():
+    risk = assess_command_risk("sudo rm -rf /tmp/demo", platform="posix")
+
+    assert risk.action == "ask"
+    assert "delete" in risk.categories
+    assert "privilege" in risk.categories
+
+
+def test_assess_command_risk_denies_disk_commands():
+    risk = assess_command_risk("mkfs.ext4 /dev/sda", platform="posix")
+
+    assert risk.action == "deny"
+    assert risk.categories == ["disk"]
+
+
+def test_run_bash_returns_authorization_payload(tmp_workdir):
+    payload = json.loads(run_bash("sudo rm -rf /tmp/demo", tmp_workdir))
+
+    assert payload["kind"] == "bash.authorization_required"
+    assert payload["action"] == "ask"
+    assert "delete" in payload["categories"]
+
+
+def test_run_bash_returns_blocked_payload(tmp_workdir):
+    payload = json.loads(run_bash("mkfs.ext4 /dev/sda", tmp_workdir))
+
+    assert payload["kind"] == "bash.blocked"
+    assert payload["action"] == "deny"
+    assert payload["categories"] == ["disk"]
 
 
 def test_run_bash_runs_foreground_command(tmp_workdir):
@@ -72,3 +100,11 @@ def test_run_bash_timeout_returns_error(monkeypatch, tmp_workdir):
     result = run_bash("python -c \"print(1)\"", tmp_workdir)
 
     assert result == "Error: Timeout (60s)"
+
+
+def test_run_bash_approval_override_executes_asked_command(monkeypatch, tmp_workdir):
+    monkeypatch.setattr("mybot.tools.shell._run_foreground", lambda command, workdir: f"ran {command} in {workdir}")
+
+    result = run_bash("sudo rm -rf /tmp/demo", tmp_workdir, approval_override=True)
+
+    assert result.startswith("ran sudo rm -rf /tmp/demo")

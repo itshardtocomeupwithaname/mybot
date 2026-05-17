@@ -4,6 +4,7 @@ import json
 from dataclasses import replace
 
 from mybot.app import config
+from mybot.runtime.bash_approval import PENDING_BASH_APPROVAL_KEY
 from mybot.runtime.agent import ToolEvent
 from mybot.runtime.message_router import (
     MessageRouter,
@@ -197,6 +198,86 @@ def test_router_runs_agent_and_returns_last_assistant_text(settings, tmp_state_d
         "model": {"profile": "default", "api_type": "anthropic", "model_id": "fake-model"},
     }
     assert session.messages[-1]["role"] == "assistant"
+
+
+def test_router_pending_bash_approval_executes_on_approve(settings, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
+    session = manager.get_or_create("qq:private:user-1")
+    session.metadata[PENDING_BASH_APPROVAL_KEY] = {
+        "command": "rm -rf build",
+        "background": False,
+        "name": None,
+        "categories": ["delete"],
+        "reasons": ["recursive delete command detected"],
+        "created_at": 1.0,
+    }
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=manager,
+        tool_handlers={
+            "bash": lambda **kwargs: f"approved:{kwargs['command']}:{kwargs.get('approval_override')}"
+        },
+        tools=[],
+        allowed_users={"user-1"},
+    )
+
+    reply = router.handle_message(IncomingMessage("qq", "conv-1", "user-1", "批准"))
+
+    assert reply.text == "approved:rm -rf build:True"
+    assert PENDING_BASH_APPROVAL_KEY not in manager.get_or_create("qq:private:user-1").metadata
+
+
+def test_router_pending_bash_approval_rejects_on_cancel(settings, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
+    session = manager.get_or_create("qq:private:user-1")
+    session.metadata[PENDING_BASH_APPROVAL_KEY] = {
+        "command": "rm -rf build",
+        "background": False,
+        "name": None,
+        "categories": ["delete"],
+        "reasons": ["recursive delete command detected"],
+        "created_at": 1.0,
+    }
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=manager,
+        tool_handlers={},
+        tools=[],
+        allowed_users={"user-1"},
+    )
+
+    reply = router.handle_message(IncomingMessage("qq", "conv-1", "user-1", "拒绝"))
+
+    assert reply.text == "已取消执行该 bash 命令。"
+    assert PENDING_BASH_APPROVAL_KEY not in manager.get_or_create("qq:private:user-1").metadata
+
+
+def test_router_pending_bash_approval_requires_explicit_reply(settings, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
+    session = manager.get_or_create("qq:private:user-1")
+    session.metadata[PENDING_BASH_APPROVAL_KEY] = {
+        "command": "rm -rf build",
+        "background": False,
+        "name": None,
+        "categories": ["delete"],
+        "reasons": ["recursive delete command detected"],
+        "created_at": 1.0,
+    }
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=manager,
+        tool_handlers={},
+        tools=[],
+        allowed_users={"user-1"},
+    )
+
+    reply = router.handle_message(IncomingMessage("qq", "conv-1", "user-1", "继续说别的"))
+
+    assert "待审批的 bash 命令" in (reply.text or "")
+    assert PENDING_BASH_APPROVAL_KEY in manager.get_or_create("qq:private:user-1").metadata
 
 
 def test_router_remote_help_status_and_mcp_commands_do_not_run_agent(settings, tmp_state_dir):

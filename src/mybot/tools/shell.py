@@ -3,11 +3,12 @@ import sys
 import os
 import signal
 import uuid
+import json
+import time
 from pathlib import Path
 
 from mybot.tools.bg_registry import BgRecord, logs_dir, now_iso, save_record
-
-_DANGEROUS = ["rm -rf /", "sudo", "shutdown", "reboot", "> /dev/"]
+from mybot.tools.command_risk import assess_command_risk
 
 
 def run_bash(
@@ -16,12 +17,58 @@ def run_bash(
     background: bool = False,
     name: str | None = None,
     state_dir: Path | None = None,
+    approval_override: bool = False,
 ) -> str:
-    if any(d in command for d in _DANGEROUS):
-        return "Error: Dangerous command blocked"
+    if not approval_override:
+        risk = assess_command_risk(command)
+        if risk.action == "ask":
+            return _bash_payload(
+                kind="bash.authorization_required",
+                command=command,
+                action=risk.action,
+                categories=risk.categories,
+                reasons=risk.reasons,
+                background=background,
+                name=name,
+            )
+        if risk.action == "deny":
+            return _bash_payload(
+                kind="bash.blocked",
+                command=command,
+                action=risk.action,
+                categories=risk.categories,
+                reasons=risk.reasons,
+                background=background,
+                name=name,
+            )
     if background:
         return _run_background(command, workdir, state_dir=state_dir or workdir, name=name)
     return _run_foreground(command, workdir)
+
+
+def _bash_payload(
+    *,
+    kind: str,
+    command: str,
+    action: str,
+    categories: list[str],
+    reasons: list[str],
+    background: bool,
+    name: str | None,
+) -> str:
+    return json.dumps(
+        {
+            "kind": kind,
+            "command": command,
+            "action": action,
+            "categories": categories,
+            "reasons": reasons,
+            "background": background,
+            "name": name,
+            "created_at": time.time(),
+        },
+        ensure_ascii=False,
+    )
 
 
 def _run_foreground(command: str, workdir: Path) -> str:
