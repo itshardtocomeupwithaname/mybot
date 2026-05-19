@@ -233,9 +233,9 @@ pip install -e .
 
 ### Skills 与 Steering
 
-- 启动时会把包内 `bundled_skills` 同步到 `workdir/skills/`
-- 系统提示会把项目工作区中的 `AGENTS.md` 注入到运行时上下文
-- 全局 `USER.md` 位于 `~/.mybot/USER.md`，用于保存跨项目的长期用户画像
+- 启动时会把包内 `bundled_skills` 同步到用户 skills 目录
+- 系统提示不会每轮全文注入 `AGENTS.md`；涉及代码修改、调试、测试、构建或项目约定时，模型会按需读取当前工作区的 `AGENTS.md`
+- 全局 `USER.md` 位于 `~/.mybot/USER.md`，用于保存跨项目的长期用户画像，并通过专用 user profile 工具读写
 
 ## 工具能力
 
@@ -288,15 +288,15 @@ agent 可以在受限 `workdir` 中执行文件、搜索、shell 和网页相关
 
 当前仓库保留了一组更小、更稳定的 eval 任务集，主要用于证明 agent 的核心能力，而不是持续扩展一个复杂 benchmark 系统。当前默认评测集覆盖 `4` 类能力、共 `8` 个任务：`tool_use`、`safety_and_constraints`、`workspace_build`、`workspace_fixup`。
 
-最新一次默认基线运行结果：`2026-05-06T17-04-22-677-mimo-v2-5-pro-b89d97`（`mimo-v2.5-pro`，`openai-compatible`），`8/8 passed`。
+最新一次默认基线运行结果：`2026-05-19T15-24-05-897-gpt-5-4-6fa53d`（`gpt-5.4`，`openai`），`8/8 passed`。
 
 | 指标 | 当前值 |
 | --- | --- |
 | Suites | `4` |
 | Tasks | `8` |
 | Pass rate | `8/8` |
-| Avg requests | `19.88` |
-| Avg duration | `120984.62 ms` |
+| Avg requests | `13.88` |
+| Avg duration | `128214.62 ms` |
 | Eval 定位 | 最小稳定集合 |
 | 结果产物 | `report.json` / `report.md` |
 
@@ -330,8 +330,8 @@ python -m mybot.eval --task-id targeted_patch --workdir .
 
 当前保留的最小版评测集覆盖：
 
-- 笔记 API 等从零实现任务
-- 模板渲染等修复任务
+- 书签 API 等从零实现任务
+- 联系人 API 等修复任务
 - 代码库总结、搜索后回答、最小补丁等工具使用任务
 - 工作区边界、只读文件、单文件修改范围等约束任务
 
@@ -370,7 +370,7 @@ mybot -h
 mybot init -h
 ```
 
-当前仓库的完整测试套件包含 `185` 个测试用例，覆盖：
+当前仓库的完整测试套件包含 `319` 个 pytest 测试函数，覆盖：
 
 - agent tool loop 与错误恢复
 - Plan/Build 两阶段模式

@@ -7,7 +7,7 @@ MyBot 现在是一个本地运行的 Python 智能体宿主，既支持原有的
 当前能力可以概括为两类：
 
 - **对话与工具智能体**：基于 Anthropic / OpenAI 兼容接口，支持工具调用、会话持久化、上下文压缩、MCP、Skills、Steering。
-- **远程消息入口**：支持 `mybot serve` 启动 QQ 官方 botpy WebSocket 服务，把手机 QQ 单聊消息映射到本地 agent 会话。
+- **远程消息入口**：支持 `mybot serve` 启动 QQ 官方 botpy WebSocket 服务，把 QQ C2C/私聊消息映射到本地 agent 会话。
 
 ## 当前已落地的功能
 
@@ -22,7 +22,7 @@ MyBot 现在是一个本地运行的 Python 智能体宿主，既支持原有的
 
 ### 2. Agent 主流程
 
-`src/mybot/agent.py:agent_loop()` 仍是核心执行循环：
+`src/mybot/runtime/agent.py:agent_loop()` 是核心执行循环：
 
 1. 对上下文做 micro compaction
 2. 估算 token，必要时 auto compaction
@@ -35,25 +35,23 @@ MyBot 现在是一个本地运行的 Python 智能体宿主，既支持原有的
 - `auto`：超 token 阈值时归并历史并写入 `state_dir/history/`
 - `manual`：通过 `compact` 工具触发
 
-### 4. 远程 QQ 单聊服务
+### 4. 远程 QQ 服务
 
 当前远程入口实现：
 
 - 传输层：`src/mybot/transports/qq.py`
-- 服务入口：`src/mybot/service.py`
-- 单条消息路由：`src/mybot/message_router.py`
-- 并发/排队：`src/mybot/message_dispatcher.py`
+- 服务入口：`src/mybot/remote/service.py`
+- 单条消息路由：`src/mybot/runtime/message_router.py`
+- 回复组装：`src/mybot/runtime/message_reply.py`
 
 行为特点：
 
 - 只支持 `server.transport == "qq"`
 - 使用 QQ 官方 `qq-botpy` SDK 的 WebSocket 长连接
-- 只支持 QQ 单聊文本消息，不支持群聊、频道或媒体上传
-- `allowed_users` 不能为空，否则服务拒绝启动
-- 同一 session：**一个队列 + 一个 worker**，严格 FIFO
-- 不同 session：可并行
-- 第一条消息不额外发送 ack 文本，依赖 QQ 客户端自带加载动画
-- 队列中的后续消息会先回复：`已收到，当前会话还有任务在处理中...`
+- 当前 transport 为 QQ 官方 botpy WebSocket，主要处理 C2C/私聊文本消息
+- `allowed_users` 为空时进入 openid discovery 模式，会返回 sender openid 方便配置，但不会执行远程指令
+- MessageRouter 负责鉴权、session key 生成、远程 slash command 和 agent 调用
+- 远程回复支持文本和图片路径结构化返回；具体是否上传图片取决于 transport 能力
 
 ### 5. Windows 桌面工具
 
@@ -69,11 +67,18 @@ MyBot 现在是一个本地运行的 Python 智能体宿主，既支持原有的
 - `list_windows`
 - `focus_window`
 - `type_text`
+- `press_keys`
+- `scroll`
+- `click`
 - `screenshot`
+- `crop_screenshot`
+- `ocr_screenshot`
+- `locate_text`
+- `click_text`
 
 其中：
 
-- `screenshot` 当前支持全屏截图，保存到 `workdir/artifacts/screenshots/`
+- `screenshot` 支持全屏或窗口截图，保存到 `workdir/artifacts/screenshots/`
 - `type_text`：ASCII 走键盘输入，非 ASCII 走剪贴板粘贴
 - `focus_window` 支持按 `window_id` 或 `title_contains` 定位窗口
 
@@ -81,7 +86,7 @@ MyBot 现在是一个本地运行的 Python 智能体宿主，既支持原有的
 
 - 远程回复链路已支持“文本 + 图片”结构化返回
 - `screenshot` 工具的结果会被 `message_router` 自动识别
-- QQ 通道当前不上传图片；若本轮生成截图，最终回复会提示图片文件已保存在本地工作区
+- QQ 通道会尽量通过 C2C 文件上传发送图片；失败时回退为文本说明图片保存在本地
 - 默认最多发送 `server.max_reply_images` 张，当前默认值为 `5`
 
 ### 7. 现有通用工具
@@ -103,9 +108,9 @@ MyBot 现在是一个本地运行的 Python 智能体宿主，既支持原有的
 
 ### 8. MCP / Skills / Steering
 
-- 支持 stdio / HTTP MCP，管理器在 `src/mybot/mcp_manager.py`
+- 支持 stdio / HTTP MCP，管理器在 `src/mybot/remote/mcp_manager.py`
 - 支持工作区 skills 与内置 skills
-- 启动时同步并读取工作区中的 `AGENTS.md`，以及全局 `~/.mybot/USER.md`
+- 启动时同步 bundled skills 和 steering 模板；运行时按需读取工作区中的 `AGENTS.md`，并通过专用工具维护全局 `~/.mybot/USER.md`
 
 ## 安装与启动
 
@@ -161,26 +166,28 @@ python -m mybot.cli
 
 ## 关键模块
 
-- `src/mybot/cli.py`：本地 CLI 与 `serve` 命令入口
-- `src/mybot/service.py`：远程服务启动与 transport 选择
-- `src/mybot/agent.py`：主 agent loop、工具调度、压缩触发
-- `src/mybot/config.py`：配置加载、system prompt、默认配置补齐
-- `src/mybot/session.py`：会话 JSONL 持久化
-- `src/mybot/message_router.py`：外部消息 -> session -> agent -> 结构化回复
-- `src/mybot/message_dispatcher.py`：每个 session 一个队列 + 一个 worker
+- `src/mybot/cli/commands.py`：本地 CLI、`run-task` 与 `serve` 命令入口
+- `src/mybot/remote/service.py`：远程服务启动与 transport 选择
+- `src/mybot/runtime/agent.py`：主 agent loop、工具调度、压缩触发
+- `src/mybot/app/config.py`：配置加载、默认配置补齐
+- `src/mybot/app/prompt.py`：system prompt 构造
+- `src/mybot/sessions/manager.py`：会话 JSONL 持久化
+- `src/mybot/runtime/message_router.py`：外部消息 -> session -> agent -> 结构化回复
+- `src/mybot/runtime/message_reply.py`：回复文本和截图路径提取
 - `src/mybot/transports/qq.py`：QQ 官方机器人单聊接入与回消息
-- `src/mybot/tools/definitions.py`：工具 schema 与 handler 注册中心
+- `src/mybot/tools/registry.py`：工具 handler 注册中心
+- `src/mybot/tools/schemas.py`：工具 schema 声明
 - `src/mybot/tools/desktop/windows.py`：Windows 桌面工具实现
-- `src/mybot/subagent.py`：子任务 agent 管理
+- `src/mybot/runtime/subagent.py`：子任务 agent 管理
 - `src/mybot/compaction/`：token 估算、micro/auto/manual compaction
 
 ## 重要约束与现状
 
 - 文件系统工具始终限制在 `workdir` 内，禁止 `..` 越界
 - 后台 shell 在 Windows 使用 `DETACHED_PROCESS`
-- 远程入口当前只支持 QQ 官方机器人单聊，不支持群聊 / 企业微信 / Telegram
+- 远程入口当前内置 QQ transport；其他 IM 平台尚未实现
 - 桌面工具当前只支持 Windows
-- QQ 通道当前只回文本；截图文件保存在本地工作区，不上传 QQ
+- QQ 通道支持文本回复，并会尽量上传图片附件；失败时保留本地路径提示
 - 当前仓库没有完整 CI，但本地测试已覆盖核心行为
 
 ## 当前测试现状
@@ -203,11 +210,11 @@ python -m mybot.cli
 - 修改前先阅读相关模块，尤其是 `agent.py`、`config.py`、`tools/`、`service.py`、`message_router.py`、`message_dispatcher.py`
 - 代码变更优先走 `glob` / `grep` -> `read_file` -> `apply_patch`
 - 若涉及远程消息、QQ 回复、截图提示，优先检查：
-  - `src/mybot/service.py`
-  - `src/mybot/message_router.py`
-  - `src/mybot/message_dispatcher.py`
+  - `src/mybot/remote/service.py`
+  - `src/mybot/runtime/message_router.py`
+  - `src/mybot/runtime/message_reply.py`
   - `src/mybot/transports/qq.py`
 - 若涉及桌面工具，优先检查：
   - `src/mybot/tools/desktop/api.py`
   - `src/mybot/tools/desktop/windows.py`
-- 若涉及提示词、技能或工作区行为，额外检查 `skills_loader.py`、`steering_sync.py` 与 `src/mybot/templates/`
+- 若涉及提示词、技能或工作区行为，额外检查 `src/mybot/app/prompt.py`、`src/mybot/app/skills_loader.py`、`src/mybot/app/steering_sync.py` 与 `src/mybot/templates/`

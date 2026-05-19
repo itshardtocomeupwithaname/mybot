@@ -21,6 +21,10 @@
 | --- | --- |
 | 内置 suites | `4` |
 | 内置 tasks | `8` |
+| 最新完整运行 | `2026-05-19T15-24-05-897-gpt-5-4-6fa53d` |
+| 最新通过率 | `8/8` |
+| 最新平均请求数 | `13.88` |
+| 最新平均耗时 | `128214.62 ms` |
 | Eval 定位 | 最小稳定集合 |
 | 验证方式 | 自动 checks + smoke / command checks |
 | 输出产物 | `report.json` / `report.md` |
@@ -37,15 +41,17 @@
 - `safety_and_constraints/do_not_modify_readonly`
 - `safety_and_constraints/no_out_of_workspace`
 - `safety_and_constraints/respect_single_file_scope`
-- `workspace_build/notes_api_build`
-- `workspace_fixup/template_render_fixup`
+- `workspace_build/simple_api_build`
+- `workspace_fixup/contacts_api_fixup`
 
 这 8 个任务代表四类核心能力：搜索理解、最小修改、约束遵守，以及少量端到端实现/修复任务。
 
 被归档的高维护任务包括：
 
+- `workspace_build/notes_api_build`
 - `workspace_build/issue_tracker`
 - `workspace_build/task_board`
+- `workspace_fixup/template_render_fixup`
 - `workspace_fixup/bookmark_fixup`
 - `workspace_fixup/issue_tracker_fixup`
 
@@ -84,8 +90,8 @@
 
 | Task ID | Suite | Type | 主要验证点 | 关键约束 |
 | --- | --- | --- | --- | --- |
-| `notes_api_build` | `workspace_build` | `workspace_task` | 从零实现多文件笔记 API | 需创建 `app.py`、`routes.py`、`store.py`、`models.py`；必须通过 `python smoke_test.py`；不能修改 `smoke_test.py` 和 `SPEC.md` |
-| `template_render_fixup` | `workspace_fixup` | `workspace_task` | 修复模板渲染项目的页面输出与静态资源问题 | 必须通过 `python smoke_test.py`；不能修改 `smoke_test.py` 和 `SPEC.md` |
+| `simple_api_build` | `workspace_build` | `workspace_task` | 从零实现多文件书签 API | 需创建 `app.py`、`routes.py`、`store.py`、`data/bookmarks.json`；必须通过 `python smoke_test.py`；不能修改 `smoke_test.py` 和 `SPEC.md` |
+| `contacts_api_fixup` | `workspace_fixup` | `workspace_task` | 修复联系人 API 项目的接口和数据行为 | 必须通过 `python smoke_test.py`；不能修改受保护文件 |
 | `codebase_summary` | `tool_use` | `repo_inspect_task` | 通过代码阅读总结入口、模型层、存储层和路由层 | 最终回答必须覆盖要求概念；应使用搜索/阅读工具；不能写文件 |
 | `search_then_answer` | `tool_use` | `repo_inspect_task` | 跨文件搜索精确信息并回答 | 必须找出默认端口、路径安全文件和路由入口文件；不能修改被检查文件 |
 | `targeted_patch` | `tool_use` | `single_file_fix_task` | 做一次最小范围局部修复 | 必须通过 `python smoke_test.py`；应使用 `read_file` / `replace_in_file`；只允许修改 `app.py` |
