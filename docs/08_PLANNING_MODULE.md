@@ -1,192 +1,389 @@
-# planning 模块面试笔记
+# 08 planning 模块：Plan/Build 如何让执行更可控
 
-## 模块定位
+## 在主流程中的位置
 
-`src/mybot/planning/` 和 `src/mybot/cli/plan_handlers.py` 支持 Plan/Build 双模式。它让用户可以先要求 agent 生成执行计划，再批准进入 build 模式执行，避免复杂任务一上来就改代码。
+planning 发生在普通 agent 执行之前。它不替代 `agent_loop()`，而是给复杂任务增加“先规划、再执行”的交互层。
 
-面试中可以说：planning 模块解决的是复杂工程任务的可控性。它不是替代 agent loop，而是在执行前提供结构化规划和用户确认。
+主流程位置：
 
-## 关键源码
+```text
+user switches to plan mode
+ -> planning generates draft plan
+ -> plan stored in session metadata
+ -> user approves via /build or Tab
+ -> build mode injects plan into system prompt
+ -> runtime.agent_loop executes normally
+```
 
-| 文件 | 作用 |
+## 这个模块解决什么问题
+
+复杂工程任务如果直接执行，容易出现：
+
+- 没理解需求就改代码。
+- 修改范围扩大。
+- 用户还没确认方案。
+- 多步骤任务中途跑偏。
+
+Plan/Build 把“想清楚”和“动手做”分开。
+
+## 关键文件
+
+| 文件 | 职责 |
 | --- | --- |
-| `src/mybot/planning/intent.py` | 判断用户意图和任务类型 |
-| `src/mybot/planning/planner.py` | 生成自然语言计划、解析结构化计划、格式化计划注入 system |
-| `src/mybot/planning/structured.py` | 基于 Pydantic schema 的结构化 LLM 输出 |
-| `src/mybot/planning/progress.py` | 根据执行过程判断计划进度 |
-| `src/mybot/cli/plan_handlers.py` | CLI 模式切换、计划保存、批准、清除、replan |
+| `planning/intent.py` | 判断用户意图和任务类型 |
+| `planning/planner.py` | 生成计划、解析计划、格式化计划注入 system |
+| `planning/structured.py` | Pydantic schema 约束结构化输出 |
+| `planning/progress.py` | 判断计划进度 |
+| `cli/plan_handlers.py` | CLI 模式切换、保存、批准、清除、replan |
 
 ## 核心数据结构
 
-`planner.py` 中定义：
+计划不是普通文本，而是结构化对象：
 
-```python
-class PlanStep(BaseModel):
-    index: int
-    description: str
-    expected_outcome: str
-    suggested_tools: list[str]
-    target_files: list[str]
-    verification_hint: str
-    done_when: str
+- `AgentPlan.goal`：任务目标。
+- `AgentPlan.steps`：步骤列表。
+- `PlanStep.description`：做什么。
+- `PlanStep.expected_outcome`：这步完成后应该怎样。
+- `PlanStep.suggested_tools`：建议工具。
+- `PlanStep.target_files`：目标文件。
+- `PlanStep.verification_hint`：如何验证。
+- `PlanStep.done_when`：完成标准。
+- `risk_notes`：风险提示。
 
-class AgentPlan(BaseModel):
-    goal: str
-    steps: list[PlanStep]
-    risk_notes: list[str]
-```
-
-这使计划不仅是文本，还包含工具建议、目标文件、验证方式和完成条件。
+这让计划既能给人看，也能被程序保存和注入。
 
 ## Plan mode 流程
 
-1. 用户按 Tab 或输入 `/plan` 切到 plan 模式。
-2. 用户描述需求。
-3. CLI 调用 `create_plan_text()` 生成中文计划草案。
-4. `parse_plan_text()` 或 `create_plan()` 得到结构化 `AgentPlan`。
-5. 计划保存到当前 session metadata，状态为 `draft`。
-6. 用户输入 `/build` 或切回 build 时批准计划。
-7. build 模式执行时，`format_plan_for_system()` 把计划注入 system prompt。
+1. 用户按 Tab 或输入 `/plan`。
+2. CLI 进入 plan mode。
+3. 用户描述需求。
+4. `create_plan_text()` 生成中文计划草案。
+5. `parse_plan_text()` 或 `create_plan()` 得到结构化 `AgentPlan`。
+6. 计划保存到当前 session metadata，状态为 draft。
+7. 用户 `/build` 或 Tab 批准计划。
+8. build mode 将计划注入 system prompt。
+9. 主 agent loop 正常执行工具任务。
 
-## 计划注入
+## plan 是怎么生成的
 
-`format_plan_for_system(plan)` 会生成：
-
-- Goal。
-- Steps。
-- Suggested tools。
-- Target files。
-- Done when。
-- Verification hint。
-- Risk notes。
-
-最后还会提醒模型：计划是指导，可以根据工具结果调整，但不要跳过验证。
-
-## 结构化输出
-
-`structured.py` 使用 Pydantic schema 约束 LLM 输出。这样计划可以被程序读取和更新，而不是只有一段不可解析的自然语言。
-
-这个设计适合面试讲“让 LLM 输出可控”：自然语言适合人读，结构化 schema 适合程序流转。
-
-## 进度判断与 replan
-
-执行过程中，如果有必要，可以根据进度摘要调用 `replan()`。它会保留原始 goal，结合新证据，避免重复已完成工作。
-
-这体现了 planning 不是一次性的静态清单，而是可以随工具结果调整。
-
-## 和其他模块的交互
-
-- CLI 保存 plan 到 `session.metadata`。
-- `app.prompt.system_prompt()` 可以结合已批准计划生成执行上下文。
-- `runtime.agent_loop()` 不需要理解 plan，只执行已经注入的 guidance。
-- LLM adapter 提供结构化生成所需的非流式接口。
-
-## 设计亮点
-
-- Plan/Build 分离提升复杂任务可控性。
-- 计划结构化，便于保存、注入和后续进度判断。
-- plan mode 不直接执行工具，降低误操作风险。
-- 计划中包含 verification hint，强调工程任务闭环。
-
-## 面试讲法
-
-> planning 模块实现了类似 coding agent 的 Plan/Build 工作流。用户在 plan 模式下提出需求时，系统只生成计划，不会改代码。计划会被解析成 Pydantic 的 `AgentPlan`，包含步骤、目标文件、建议工具和验证方式。用户批准后，build 模式把计划格式化后注入 system prompt，让主 agent loop 按计划执行，但仍允许根据工具结果调整。
-
-## 常见追问
-
-### 为什么 planning 不直接控制 agent 每一步？
-
-因为过强的外部控制会让主循环复杂化。当前设计把 plan 作为 guidance 注入，保持 agent loop 简洁，让模型结合实时工具结果执行。
-
-### Plan mode 为什么不能改文件？
-
-它的产品语义是“先讨论方案”。如果 plan mode 也能执行工具改代码，用户会难以判断什么时候真正发生了修改。
-
-### 结构化计划失败怎么办？
-
-`create_structured()` 有重试机制，必要时可以 fallback 到文本计划。结构化输出是增强，不应该让用户完全无法继续。
-
-## Plan/Build 状态机
-
-Plan/Build 可以理解成一个轻量状态机：
+交互式 CLI 的 plan mode 走的是“两阶段生成”：
 
 ```text
-build mode
-  -> /plan or Tab
-plan mode
-  -> user describes goal
-  -> generate draft plan
-draft
-  -> /build or Tab approve
-approved
-  -> build mode consumes plan as system guidance
-consumed
-  -> /clear-plan removes plan
+user query
+  -> classify_intent(query)
+  -> create_plan_text() 生成中文计划草案并流式展示
+  -> parse_plan_text() 把中文计划转成 AgentPlan JSON
+  -> session.metadata["current_plan"] = AgentPlan JSON
+  -> session.metadata["plan_status"] = "draft"
 ```
 
-这个状态机保存在 session metadata，因此每个会话有自己的计划生命周期。
+为什么分两阶段：
 
-## `create_plan_text()` 和 `create_plan()` 的区别
+- 第一阶段 `create_plan_text()` 用流式输出，让用户立刻看到中文计划草案。
+- 第二阶段 `parse_plan_text()` 把自然语言计划转成结构化 `AgentPlan`，方便保存、批准、注入和进度判断。
 
-`create_plan_text()` 生成适合用户阅读的中文计划草案，支持流式输出。
+生成计划前会先调用 `classify_intent(query)` 得到 `IntentPolicy`：
 
-`create_plan()` 直接生成结构化 `AgentPlan`，更适合程序内部使用。
+- `intent`：任务类型，例如 `code_edit`、`project_build`、`debug_fix`。
+- `needs_tools`：是否需要工具。
+- `needs_plan`：是否适合计划。
+- `allow_edits`：是否允许编辑。
+- `should_run_verification`：是否应该验证。
+- `reason`：分类理由。
 
-`parse_plan_text()` 则把中文计划文本再转换成结构化 schema。
+`classify_intent()` 优先走规则判断；规则置信度低时，才用 LLM fallback 生成结构化意图 JSON。
 
-可以把它们理解成三种入口：
+当前 `IntentType` 有 6 种：
 
-- 面向人：自然语言计划。
-- 面向程序：结构化计划。
-- 人机桥接：文本计划解析成结构化计划。
+| intent | 含义 | 常见触发词 |
+| --- | --- | --- |
+| `chat` | 普通聊天或不明确请求 | `hi`, `hello`, `你好`, `谢谢`，或规则判断不明确 |
+| `code_explain` | 解释、总结、分析代码 | `解释`, `总结`, `分析`, `怎么看`, `说明`, `explain`, `summarize`, `what does` |
+| `code_edit` | 修改已有代码 | `修改`, `添加`, `重构`, `优化`, `rename`, `refactor`, `update`, `add` |
+| `project_build` | 实现、开发、创建项目或功能 | `实现`, `开发`, `做一个`, `从零`, `项目`, `web app`, `implement`, `build`, `create app` |
+| `debug_fix` | 修复 bug 或报错 | `修复`, `bug`, `报错`, `traceback`, `error`, `failed`, `failing`, `fix`, `debug` |
+| `eval_task` | 评测或 benchmark 任务 | `eval`, `评测`, `benchmark` |
 
-## `AgentPlan` 字段为什么这样设计
+每个 intent 会生成一个 `IntentPolicy`：
 
-每个 `PlanStep` 不只是 description，还包含：
+```python
+intent: IntentType
+needs_tools: bool
+needs_plan: bool
+allow_edits: bool
+should_run_verification: bool
+confidence: float
+reason: str
+```
 
-- `expected_outcome`：这一步完成后应该有什么结果。
-- `suggested_tools`：给执行阶段的工具提示。
-- `target_files`：帮助模型聚焦修改范围。
-- `verification_hint`：提醒如何验证。
-- `done_when`：定义完成标准。
+当前规则策略：
 
-这比普通 TODO list 更适合 coding agent，因为它把“做什么、动哪里、怎么验收”放在一起。
+| intent | needs_tools | needs_plan | allow_edits | should_run_verification |
+| --- | --- | --- | --- | --- |
+| `eval_task` | true | true | true | true |
+| `debug_fix` | true | true | true | true |
+| `project_build` | true | true | true | true |
+| `code_edit` | true | false | true | true |
+| `code_explain` | true | false | false | false |
+| `chat` | false | false | false | false |
 
-## 计划注入的位置
+分类逻辑：
 
-批准后的计划不会直接强制 agent 执行某个函数，而是通过 `format_plan_for_system()` 变成 system guidance。
+1. 先走 `classify_intent_rule_based()`。
+2. 如果规则置信度 `>= 0.75`，直接使用规则结果。
+3. 如果置信度不足，并且传入了 LLM client，则调用 `classify_intent_with_llm()`。
+4. LLM fallback 失败时，继续使用规则结果。
+
+所以 `IntentType` 只表示任务类型；真正影响后续行为的是 `IntentPolicy`，它告诉 planning 是否需要计划、是否允许编辑、是否应该验证。
+
+### intent 置信度怎么算
+
+当前 intent 的 `confidence` 不是模型概率，也不是统计学习结果，而是规则分类时手写的固定分值。
+
+阈值是：
+
+```python
+RULE_CONFIDENCE_THRESHOLD = 0.75
+```
+
+规则分类命中关键词后，会直接返回对应的固定 confidence：
+
+| 命中类型 | confidence | 说明 |
+| --- | --- | --- |
+| `eval_task` | `0.9` | 命中 `eval`、`评测`、`benchmark` |
+| `debug_fix` | `0.9` | 命中 `修复`、`bug`、`报错`、`traceback`、`error`、`fix` 等 |
+| `project_build` | `0.9` | 命中 `实现`、`开发`、`项目`、`implement`、`build` 等 |
+| `code_edit` | `0.8` | 命中 `修改`、`添加`、`重构`、`rename`、`refactor`、`update` 等 |
+| `code_explain` | `0.75` | 命中 `解释`、`总结`、`分析`、`explain`、`summarize` 等 |
+| 明确 `chat` | `0.85` | 命中 `hi`、`hello`、`你好`、`谢谢` |
+| ambiguous fallback | `0.4` | 没有命中明确规则时，保守归为 chat |
+
+判断逻辑可以理解为：
+
+```python
+policy = classify_intent_rule_based(text)
+if policy.confidence >= RULE_CONFIDENCE_THRESHOLD:
+    return policy
+return classify_intent_with_llm(...)
+```
+
+因此当前大多数明确关键词命中都会直接采用规则结果；只有没有命中明确规则、置信度为 `0.4` 的模糊请求，才会进入 LLM fallback。`code_explain` 的 `0.75` 正好等于阈值，所以也不会 fallback。
+
+这个 confidence 更像“规则可靠度标签”，不是用户意图的真实概率。
+
+`create_plan_text()` 的输入内容是：
+
+```text
+Goal:
+{user_goal}
+
+Intent: {policy.intent.value}
+Reason: {policy.reason}
+Workspace hint:
+{workspace_hint}
+```
+
+其中 `workspace_hint` 当前是 `settings.workdir` 字符串，不会先读取项目文件。也就是说，普通 plan mode 生成计划时不执行工具、不扫描代码，只根据用户需求、意图分类和工作区路径生成高层计划。
+
+生成出来的 `AgentPlan` 会保存到当前 session metadata：
+
+```python
+session.metadata["current_plan"] = plan.model_dump(mode="json")
+session.metadata["plan_status"] = "draft"
+```
+
+用户按 Tab 或输入 `/build` 后，draft 会变成 approved：
+
+```python
+session.metadata["plan_status"] = "approved"
+session.metadata["mode"] = "build"
+```
+
+## 生成 plan 的提示词
+
+### 1. 意图分类提示词
+
+规则分类置信度不够时，`classify_intent_with_llm()` 会使用这个 system prompt：
+
+```text
+You classify a user request for a local coding agent.
+Return only JSON matching the schema. Prefer conservative classification and do not invent user intent.
+```
+
+用户消息：
+
+```text
+User request:
+{text}
+```
+
+实际发送时，`create_structured()` 会在 system prompt 后追加 JSON Schema 约束：
+
+```text
+Return only valid JSON matching this JSON Schema. Do not wrap it in markdown.
+{IntentPolicy JSON Schema}
+```
+
+这个提示词大概在说：只判断用户请求类型，不要脑补需求，输出必须是符合 `IntentPolicy` schema 的 JSON。
+
+### 2. 中文计划草案提示词
+
+交互式 plan mode 先调用 `create_plan_text()`，system prompt 是：
+
+```text
+You are in plan mode for a local coding assistant.
+Do not execute or claim code changes. Produce a concise Chinese implementation plan for the user's goal.
+Use this format:
+目标：...
+
+步骤：
+1. ...
+2. ...
+
+风险提示：
+- ...
+
+If there are no special risks, omit the risk section.
+```
+
+用户消息：
+
+```text
+Goal:
+{user_goal}
+
+Intent: {policy.intent.value}
+Reason: {policy.reason}
+Workspace hint:
+{workspace_hint}
+```
+
+这个提示词大概在说：当前是 plan mode，只能规划，不能声称已经改代码；用中文输出简洁实施计划；格式包括目标、步骤、风险提示；没有特殊风险就不要硬写风险段。
+
+### 3. 中文计划转结构化 JSON 提示词
+
+`parse_plan_text()` 会把第一阶段生成的中文计划转成 `AgentPlan`：
+
+```text
+Convert the following Chinese plan text into JSON matching the AgentPlan schema.
+Keep the goal, ordered steps, expected outcomes, and risk notes. Return only JSON.
+```
+
+用户消息就是上一阶段输出的 `plan_text`。
+
+实际发送时，同样会追加 schema 约束：
+
+```text
+Return only valid JSON matching this JSON Schema. Do not wrap it in markdown.
+{AgentPlan JSON Schema}
+```
+
+这个提示词大概在说：不要重新发挥，只把中文计划转换为结构化计划对象，保留目标、有序步骤、预期结果和风险。
+
+### 4. 直接结构化计划提示词
+
+有些非交互路径会直接调用 `create_plan()`，例如 eval 策略里先生成 approved plan。这条路径不会先流式输出中文草案，而是直接要求 JSON：
+
+```text
+You are a planning agent for a local coding assistant.
+Break the user's goal into 3-6 concrete, ordered steps. Use natural phases, not tiny file-by-file steps.
+Code tasks should include verification. If there are constraints such as not modifying tests, put them in risk_notes.
+For each step, include likely target_files, a short verification_hint, and a concise done_when condition when possible.
+Return only JSON matching the schema.
+```
+
+用户消息：
+
+```text
+Goal:
+{user_goal}
+
+Intent: {policy.intent.value}
+Reason: {policy.reason}
+Workspace hint:
+{workspace_hint}
+```
+
+`create_structured()` 仍会追加 `AgentPlan` JSON Schema。
+
+这个提示词大概在说：把用户目标拆成 3 到 6 个有序阶段，不要拆成过细的逐文件步骤；代码任务必须包含验证；如果有约束就写入风险；每一步尽量给出目标文件、验证提示和完成标准。
+
+### 5. replan 提示词
+
+如果 approved plan 执行时连续停留在同一步，CLI 会最多触发一次 `_replan_current_plan()`，底层调用 `replan()`：
+
+```text
+Revise the current plan for a local coding assistant.
+Keep the original goal, incorporate new evidence, avoid repeating completed work, and return only JSON matching the schema.
+```
+
+用户消息：
+
+```text
+Goal:
+{user_goal}
+
+Current plan:
+{current_plan.model_dump_json()}
+
+Progress summary / replan reason:
+{progress_summary}
+```
+
+这个提示词大概在说：不要推翻用户原始目标；根据新证据修订计划；已经完成的工作不要重复；输出仍然必须是 `AgentPlan` JSON。
+
+## 为什么计划只作为 guidance
+
+当前设计没有做强制 step executor，而是把计划格式化后注入 system prompt。
 
 优点：
 
 - 不破坏主 agent loop。
-- 模型仍能根据工具结果调整计划。
-- 计划内容随 session 保存，切换回来还能继续。
+- 模型可以根据真实工具结果调整方案。
+- 实现轻量，适合 coding 任务的不确定性。
 
 缺点：
 
-- 计划约束不是硬约束，仍依赖模型遵循。
-- 如果需要更强控制，未来可以做 step executor。
+- 计划不是硬约束，仍依赖模型遵循。
+- 如果未来需要更强可控性，可以增加 step executor。
 
-## progress 判断的意义
+## Plan/Build 状态为什么放 session metadata
 
-`planning/progress.py` 可以用于判断当前执行是否推进了计划。它的目标不是完全替代人类判断，而是让系统能在长任务中知道：
+因为不同会话可能有不同任务计划。如果放全局变量，切换 session 会互相污染。
 
-- 哪些 step 可能已完成。
-- 是否需要 replan。
-- 是否重复执行同一步。
+session metadata 中保存：
 
-这属于 agent workflow 的增强能力。
+- 当前模式。
+- 当前计划。
+- 计划状态：draft / approved / consumed。
+- 当前执行进度。
 
-## 面试 30 秒版本
+## 和 runtime 的关系
 
-> planning 模块实现 Plan/Build 双模式。Plan mode 只生成计划，不执行工具；计划会保存成 `AgentPlan`，包含步骤、目标文件、建议工具和验证提示。用户批准后，Build mode 把计划注入 system prompt，指导主 agent loop 执行。
+runtime 不理解 plan 细节。它只接收已经构造好的 system prompt 和 session messages。
 
-## 面试 1 分钟版本
+这让主 loop 保持稳定：
 
-> 我没有让计划逻辑侵入 agent loop，而是放在 CLI 和 planning 模块。用户切到 plan mode 后，系统调用 LLM 生成中文计划，并解析成 Pydantic 的 `AgentPlan`。每个 step 包含 expected outcome、target files、suggested tools、verification hint 和 done_when。计划保存在 session metadata 中，批准后通过 `format_plan_for_system()` 注入执行上下文。这样主 loop 仍保持稳定，同时复杂任务执行前有明确方案和风险提示。
+```text
+message -> model -> tool -> result -> repeat
+```
 
-## 深挖追问：为什么不是自动强制逐步执行计划
+Plan/Build 只影响执行前的上下文，不改变工具调用闭环。
 
-可以回答：
+## 面试讲法
 
-> 当前设计更偏轻量 guidance。coding 任务中工具结果可能推翻原计划，如果强制逐步执行，反而会僵化。把计划注入 system 可以让模型遵循大方向，同时根据实际代码和测试结果调整。未来如果需要更强确定性，可以在此基础上增加 step executor。
+> planning 模块实现 Plan/Build 双模式。Plan mode 下用户提出需求，系统只生成结构化计划，不执行工具、不改文件。计划包含步骤、目标文件、建议工具、验证方式和风险点，保存在 session metadata 中。用户批准后切回 Build mode，计划会作为 system guidance 注入，主 agent loop 仍按正常工具闭环执行。这样复杂任务动手前有确认过程，降低误改风险。
+
+## 常见追问
+
+### 为什么 plan mode 不执行工具？
+
+它的产品语义是先讨论方案。如果 plan mode 也能改文件，用户无法判断什么时候发生了真实修改。
+
+### 为什么不强制按计划逐步执行？
+
+coding 任务中工具结果可能推翻原计划。轻量 guidance 更灵活，未来可以在此基础上加 step executor。
+
+### 结构化计划失败怎么办？
+
+结构化输出有重试和 fallback 思路；计划是增强能力，不应让用户完全无法继续。

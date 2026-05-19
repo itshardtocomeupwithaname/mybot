@@ -1,9 +1,10 @@
+from dataclasses import replace
 from pathlib import Path
 
 from mybot.cli import commands, session_handlers
 from mybot.sessions import Session, SessionInfo, SessionManager
 
-from tests.helpers import FakeLLMClient
+from tests.helpers import FakeLLMClient, text_response
 
 
 def test_handle_slash_session_new_returns_new_session(tmp_state_dir):
@@ -33,12 +34,12 @@ def test_handle_slash_compact_success_path(monkeypatch, settings):
     session.messages = [{"role": "user", "content": "x"}, {"role": "assistant", "content": "y"}]
     session.last_consolidated = 0
     monkeypatch.setattr(commands, "_history_path_for_session", lambda settings, session: Path("history.md"))
-    monkeypatch.setattr(commands, "system_prompt", lambda settings, mcp_tools=None: "system")
 
-    def fake_prepare(session, **kwargs):
+    def fake_consolidate(session, **kwargs):
         session.last_consolidated = 1
+        return True
 
-    monkeypatch.setattr(commands, "_prepare_request_context", fake_prepare)
+    monkeypatch.setattr(commands, "consolidate_session", fake_consolidate)
 
     handled = commands._handle_slash_compact("/compact", session, settings, FakeLLMClient(), [], [])
 
@@ -49,12 +50,30 @@ def test_handle_slash_compact_success_path(monkeypatch, settings):
 def test_handle_slash_compact_failure_path(monkeypatch, settings):
     session = Session.empty("chat-1")
     monkeypatch.setattr(commands, "_history_path_for_session", lambda settings, session: Path("history.md"))
-    monkeypatch.setattr(commands, "system_prompt", lambda settings, mcp_tools=None: "system")
-    monkeypatch.setattr(commands, "_prepare_request_context", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(commands, "consolidate_session", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("boom")))
 
     handled = commands._handle_slash_compact("/compact", session, settings, FakeLLMClient(), [], [])
 
     assert handled is True
+
+
+def test_handle_slash_compact_ignores_token_threshold(settings):
+    settings = replace(settings, token_threshold=300000)
+    client = FakeLLMClient(
+        responses=[text_response("Messages index range: 0..0\n- summarized")]
+    )
+    session = Session.empty("chat-1")
+    session.messages = [
+        {"role": "user", "content": "old"},
+        {"role": "assistant", "content": "recent"},
+    ]
+
+    handled = commands._handle_slash_compact("/compact", session, settings, client, [], [])
+
+    assert handled is True
+    assert session.last_consolidated == 2
+    assert client.create_calls
+    assert client.count_calls == []
 
 
 def test_handle_slash_mcp_with_no_manager_returns_true():

@@ -42,7 +42,7 @@ def _truncate_all_tool_results(messages: list, *, max_chars: int = 2000) -> None
 
 
 def _history_path_for_session(settings: Settings, session: Session) -> Path:
-    return (settings.workdir / "history" / f"{safe_session_filename(session.key)}.md").resolve()
+    return (settings.state_dir / "history" / f"{safe_session_filename(session.key)}.md").resolve()
 
 
 def normalize_message_for_target(msg: dict, *, target: ModelRef) -> dict:

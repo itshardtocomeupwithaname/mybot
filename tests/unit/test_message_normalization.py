@@ -1,7 +1,7 @@
 from copy import deepcopy
 
 from mybot.llm.model_ref import ModelRef
-from mybot.runtime.agent_context import normalize_messages_for_target
+from mybot.runtime.agent_context import _history_path_for_session, normalize_messages_for_target
 from mybot.sessions import METADATA_CONSOLIDATED_PREFIX, Session
 from mybot.runtime.agent_context import build_api_messages
 
@@ -113,3 +113,12 @@ def test_cross_provider_tool_result_is_downgraded_to_text():
             "content": "Previous tool result from gpt/gpt-5.5: line1\nline2",
         }
     ]
+
+
+def test_history_path_uses_state_dir(settings):
+    session = Session.empty("chat:1")
+
+    path = _history_path_for_session(settings, session)
+
+    assert path == (settings.state_dir / "history" / "chat_1.md").resolve()
+    assert settings.workdir not in path.parents

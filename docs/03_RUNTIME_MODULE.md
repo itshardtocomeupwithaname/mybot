@@ -1,221 +1,432 @@
-# runtime 模块面试笔记
+# 03 runtime 模块：agent loop 如何把模型和工具串起来
 
-## 模块定位
+## 在主流程中的位置
 
-`src/mybot/runtime/` 是项目最核心的 agent 运行时，负责把 session、system prompt、LLM client、tools 和 UI/远程事件串成完整的工具调用闭环。
+`runtime` 是项目最核心的执行层。CLI、remote、eval 最终都会把任务交给 runtime 的 `agent_loop()`。
 
-面试中可以把它称为 agent orchestration layer：它不关心具体 provider SDK，也不关心具体 CLI 表现，而是负责编排模型请求、流式输出、工具执行、上下文压缩、subagent 和远程消息路由。
+主流程位置：
 
-## 关键源码
-
-| 文件 | 作用 |
-| --- | --- |
-| `src/mybot/runtime/agent.py` | 主 agent loop，处理模型响应、空响应重试、工具调用循环 |
-| `src/mybot/runtime/agent_context.py` | 构造 API messages，触发 micro/auto compaction，处理历史摘要前缀 |
-| `src/mybot/runtime/agent_stream.py` | 流式请求、thinking 状态、文本增量输出、最终响应获取 |
-| `src/mybot/runtime/agent_tools.py` | 执行工具块、截断工具结果、处理 compact 工具、发出工具事件 |
-| `src/mybot/runtime/subagent.py` | 独立子 agent，用于隔离探索型任务 |
-| `src/mybot/runtime/message_router.py` | 远程消息鉴权、会话 key、调用 agent、组装回复 |
-| `src/mybot/runtime/message_reply.py` | 提取最后 assistant 文本、工具事件回调、截图路径提取 |
-| `src/mybot/runtime/remote_commands.py` | 远程 slash command 标准化和处理 |
-| `src/mybot/runtime/token_tracker.py` | request 数、token usage 和成本统计 |
-| `src/mybot/runtime/tool_ui.py` | CLI 工具调用状态展示 |
-
-## agent_loop 核心逻辑
-
-`agent.py` 中的 `agent_loop()` 是主循环：
-
-```python
-while True:
-    response, interrupted = _handle_stream_request(...)
-    tracker.add(response.usage)
-    if response.content:
-        messages.append(assistant_msg)
-    elif not interrupted:
-        retry once or raise
-    if response.stop_reason != "tool_use":
-        return
-    _execute_tool_blocks(...)
+```text
+Session + Settings + system + tools + client
+ -> runtime.agent_loop
+ -> stream model response
+ -> execute tool_use if any
+ -> append tool_result
+ -> repeat until final answer
 ```
 
-它的职责非常清晰：
+## runtime 解决什么问题
 
-1. 向模型发起请求。
-2. 把非空 assistant 响应写入会话。
-3. 如果模型结束，本轮返回。
-4. 如果模型要求工具调用，执行工具并继续循环。
-5. 对 provider 偶发空响应做一次重试。
+模型本身只会生成文本或结构化工具请求。runtime 要负责：
 
-## 工具调用闭环
+- 准备发给模型的上下文。
+- 流式请求模型。
+- 保存 assistant 响应。
+- 识别 `tool_use`。
+- 执行工具。
+- 把 `tool_result` 回填给模型。
+- 控制请求上限，避免无限循环。
+- 处理空响应、中断、工具失败。
+- 支持 CLI UI 和远程进度事件。
 
-工具调用不是一次性操作，而是多轮循环：
+## 关键文件
 
-1. 模型返回 `ToolUseBlock`，`stop_reason == "tool_use"`。
-2. `_execute_tool_blocks()` 遍历工具块。
-3. 根据工具名从 `tool_handlers` 找到对应 handler。
-4. 执行工具并得到字符串结果。
-5. 工具结果被包装成 `tool_result` 追加到 `session.messages`。
-6. 下一轮请求模型时，模型能看到工具结果并继续推理。
+| 文件 | 职责 |
+| --- | --- |
+| `runtime/agent.py` | 主 agent loop 状态机 |
+| `runtime/agent_context.py` | 构造 API messages，触发 compaction |
+| `runtime/agent_stream.py` | 流式请求模型，输出增量文本，拿最终响应 |
+| `runtime/agent_tools.py` | 执行工具块，截断结果，处理 compact |
+| `runtime/subagent.py` | 隔离子 agent |
+| `runtime/message_router.py` | 远程消息鉴权、会话 key、调用 agent |
+| `runtime/message_reply.py` | 提取最后回复、截图路径、工具事件回调 |
+| `runtime/remote_commands.py` | 远程 slash command 标准化和处理 |
+| `runtime/token_tracker.py` | 统计请求数和 token usage |
+| `runtime/tool_ui.py` | CLI 工具执行状态展示 |
 
-这个闭环是 agent 和普通聊天模型最大的区别。
+## `agent_loop()` 状态机
 
-## 上下文准备
-
-`agent_context.py` 负责在发请求前准备上下文：
-
-- 把 `session.messages` 转成 provider 所需 API messages。
-- 把 `session.metadata[consolidated_prefix]` 作为滚动摘要前缀注入。
-- 调用 micro compaction 缩短较旧的大型工具结果。
-- 调用 token 估算或 provider count_tokens。
-- 超过阈值时触发 auto compaction。
-
-这样 `agent_loop()` 可以保持简洁，不需要直接处理压缩细节。
-
-## 流式请求
-
-`agent_stream.py` 使用统一的 `LLMClient.stream_create()`。它消费 `stream.text_stream`，边生成边输出到 Rich console 或远程场景的无 console 模式，最后调用 `get_final_response()` 得到完整 `LLMResponse`。
-
-设计重点：流式输出只是 UI 体验，最终仍要拿到完整 response 写入历史并判断工具调用。
-
-## 远程消息路由
-
-`MessageRouter` 把 QQ 等远程消息转换成和 CLI 类似的 agent 调用：
-
-- `inspect()` 做鉴权、群聊 mention 检查、openid discovery。
-- `make_session_key()` 把 transport、private/group、sender/conversation 组合成稳定 session key。
-- `handle_message()` 追加用户消息、调用 agent、保存 session、提取回复。
-- `extract_screenshot_paths()` 能把工具结果中的截图路径作为附件回传。
-
-这让本地 REPL 和远程 IM 共用同一套 agent runtime。
-
-## subagent
-
-`subagent.py` 提供隔离子任务能力。主 agent 可以通过 `run_subagent` 把探索型任务交给子 agent，避免大量搜索和读取结果污染主会话。子 agent 通常不暴露会修改主线程状态的工具，适合代码调研、日志分析等场景。
-
-## 设计亮点
-
-- 主循环很小，复杂逻辑拆到 context、stream、tools，便于测试和维护。
-- 空 assistant 响应区分用户中断和 provider 异常，避免错误写入空历史。
-- 工具事件回调支持远程进度消息，例如工具开始和结束通知。
-- `message_router` 让远程入口复用本地 agent 能力，而不是另写一套逻辑。
-
-## 面试讲法
-
-> runtime 模块是 agent 的大脑和调度器。`agent_loop()` 每轮调用 LLM 流式接口，拿到文本或工具调用。如果是文本就写入 session 并结束；如果是工具调用，就通过 registry 执行工具，把结果作为 `tool_result` 追加回历史，然后继续请求模型。为了控制长会话，发请求前会通过 context 层做工具结果压缩和自动摘要；为了支持 QQ 等远程入口，message router 会把远程消息映射成 session key，然后复用同一套 agent loop。
-
-## 常见追问
-
-### 为什么 agent_loop 不直接写所有逻辑？
-
-因为主循环最重要的是状态机：请求模型、保存响应、判断工具、执行工具、继续循环。上下文准备、流式处理和工具执行拆出去后，主循环更容易理解和测试。
-
-### 如果模型一直调用工具怎么办？
-
-本地 CLI 和 eval 可通过 `max_requests` 和 `TokenTracker` 控制请求上限。工具失败也会返回错误结果给模型，prompt 要求不要盲目重试。
-
-### 空 assistant 响应为什么要处理？
-
-实际 provider 可能偶发返回空内容。如果直接写入历史，OpenAI-compatible 下一轮可能因为 assistant content 为空报 400。现在逻辑会重试一次，仍为空才报错，用户中断场景不写空历史。
-
-## `agent_loop()` 状态机逐行理解
-
-可以把 `agent_loop()` 理解成一个小型状态机：
+可以把 `agent_loop()` 理解成：
 
 ```text
 START
-  -> CHECK request limit
-  -> START thinking UI
-  -> STREAM request to LLM
-  -> STOP thinking UI
-  -> RECORD usage
-  -> APPEND assistant response if non-empty
-  -> IF empty and not interrupted: retry once or raise
-  -> IF stop_reason != tool_use: END
-  -> EXECUTE tools
+  -> check request limit
+  -> call agent_stream
+  -> add usage to TokenTracker
+  -> append non-empty assistant response
+  -> if response empty: retry once or raise
+  -> if stop_reason != tool_use: END
+  -> execute tool blocks
+  -> append tool_result
   -> LOOP
 ```
 
-每个分支都有明确目的：
+最核心的一点：`agent_loop()` 不负责具体工具实现，也不负责 provider 细节。它只管状态转换。
 
-- request limit 防止 eval 或异常模型无限循环。
-- thinking UI 让用户知道请求仍在进行。
-- response usage 进入 token tracker。
-- 非空响应才写历史，避免非法 assistant message。
-- `tool_use` 分支进入工具执行，否则本轮自然结束。
+`agent_loop()` 的输入参数可以理解为 runtime 执行一次任务所需的全部上下文：
 
-## `_handle_stream_request()` 的职责边界
+| 参数 | 含义 |
+| --- | --- |
+| `session` | 当前会话，里面有历史消息和 metadata。 |
+| `settings` | 配置，包括 workdir、state_dir、模型、压缩参数、工具限制等。 |
+| `client` | 统一 LLM client，隐藏 Anthropic/OpenAI 差异。 |
+| `system` | 本轮 system prompt，CLI 会提前拼好 Plan guidance 等内容。 |
+| `tool_handlers` | 工具名到本地 handler 的映射。 |
+| `tools` | 发给模型的工具 schema 列表。 |
+| `console` | CLI Rich console，可为空；remote/eval 不一定有交互 UI。 |
+| `tracker` | token 和请求数统计器。 |
+| `tool_event_callback` | 工具开始/结束事件回调，remote 可用它上报进度。 |
+| `max_requests` | 最大模型请求数，防止无限 loop。 |
 
-流式处理经常容易和主循环耦合。项目将它拆到 `agent_stream.py`，职责包括：
+主循环每次迭代做这些事：
 
-- 调用 `_prepare_request_context()` 得到发给模型的 messages。
+1. 检查 `max_requests`。
+2. 启动 CLI thinking spinner。
+3. 调 `_handle_stream_request()` 请求模型。
+4. 停止 spinner。
+5. 把 response usage 加到 `TokenTracker`。
+6. 如果 response 有内容，把 assistant message 写入 session。
+7. 如果 response 为空且不是用户中断，最多重试一次。
+8. 如果 `stop_reason != "tool_use"`，说明模型给出最终回答，结束 loop。
+9. 如果是 `tool_use`，执行 `_execute_tool_blocks()`。
+10. 工具结果作为 user `tool_result` 写回 session。
+11. 回到下一轮，让模型基于 tool_result 继续推理。
+
+注意：assistant 的 `tool_use` 会先保存为 assistant message，工具执行结果再保存为下一条 user message。这和 Anthropic 的工具调用对话结构一致，也便于后续转换成 OpenAI `tool_calls` / `role=tool` 格式。
+
+## 上下文准备
+
+`agent_context` 在每次请求模型前做两件事：
+
+1. `micro_compact()`：压缩较早的大型工具结果。
+2. `_ensure_context_under_threshold()`：统计 input tokens，超过阈值时触发 auto compaction。
+
+然后通过 `build_api_messages(session, target=...)` 生成当前模型可接受的 request view。
+
+更完整的上下文准备流程是：
+
+```text
+_prepare_request_context()
+  -> tail_window = session.messages[session.last_consolidated:]
+  -> micro_compact(tail_window)
+  -> _ensure_context_under_threshold()
+       -> build_api_messages()
+       -> count_input_tokens(system + tools + api_messages)
+       -> if under threshold: return
+       -> if over threshold: consolidate_session()
+       -> repeat until under threshold or max rounds exhausted
+```
+
+这里有几个关键点。
+
+第一，micro compaction 只处理 `last_consolidated` 之后的 tail window。已经被 auto compaction 合并掉的旧消息，不再作为原始消息发送。
+
+第二，auto compaction 判断的是“下一次请求完整上下文 input tokens”，也就是：
+
+```text
+system + tools schema + api_messages
+```
+
+它不是 UI 中累计 token，也不是只看 `session.messages` 长度。
+
+第三，history path 来自 `settings.state_dir/history/<session>.md`，不是 `workdir/history`。这样运行状态不会污染用户项目目录。
+
+第四，如果超阈值，`consolidate_session()` 会把较旧 head 摘要到 history markdown 和 `consolidated_prefix`，然后推进 `session.last_consolidated`。
+
+## request view 是什么
+
+session 里保存的是原始历史，包括 provider metadata、模型来源、tool_use、tool_result 等。但每次请求当前模型时，不能直接把原始历史无脑发出去。
+
+`build_api_messages()` 做的是生成临时 request view：
+
+```text
+session raw messages
+  -> add consolidated_prefix if any
+  -> keep session.messages[last_consolidated:] recent tail
+  -> normalize each message for target model/provider
+  -> return api_messages
+```
+
+如果已经发生过 compaction，并且存在 `consolidated_prefix`，请求开头会插入：
+
+```text
+user: consolidated_prefix rolling summary
+assistant: Understood. The messages after this are the recent conversation, preserved verbatim.
+recent tail messages...
+```
+
+然后 `normalize_messages_for_target()` 会按当前目标模型做 provider policy 转换：
+
+- 同模型或同 profile 时，尽量恢复该模型需要的 provider metadata。
+- 跨 provider 时，去掉 foreign metadata，保留通用 role/content。
+- 不兼容的 tool/result 结构会降级为文本说明。
+
+这样 session 可以完整保存历史，但请求时只发送当前 provider 能接受的临时视图。
+
+## 流式请求
+
+`agent_stream` 负责：
+
 - 调用 `client.stream_create()`。
 - 消费 `stream.text_stream`。
 - 根据 `settings.stream_output` 输出增量文本。
-- 调用 `stream.get_final_response()` 获得完整 response。
-- 清理 stream。
+- 调用 `stream.get_final_response()` 获取完整 `LLMResponse`。
+- 把异常交回主循环处理。
 
-它不负责执行工具，也不直接保存 session。这样流式 UI 和 agent 状态机分离。
+流式输出只是交互体验，最终仍需要完整 response，因为要判断 `stop_reason` 和工具调用。
 
-## `_execute_tool_blocks()` 的职责边界
+`_handle_stream_request()` 的完整职责：
 
-工具执行层处理的是“模型已经请求工具”之后的宿主工作：
+1. 调 `_prepare_request_context()` 做 compaction 和 token 检查。
+2. 调 `build_api_messages()` 得到当前 request view。
+3. 调 `client.stream_create()` 发起流式请求。
+4. 调 `_consume_assistant_stream()` 消费增量文本。
+5. 最终返回完整 `LLMResponse`。
 
-1. 找出 response 中所有 `ToolUseBlock`。
-2. 根据 name 找 handler。
-3. 触发 tool event callback，支持 CLI/remote 展示进度。
+`_consume_assistant_stream()` 有两个输出层次：
+
+- 交互层：如果 `settings.stream_output=True`，边读 `stream.text_stream` 边打印到 CLI。
+- 语义层：最后必须调用 `stream.get_final_response()`，拿完整 blocks、stop_reason、usage、tool_use。
+
+这样做是因为文本流只是 UI，真正驱动状态机的是最终 `LLMResponse`。
+
+### Context limit recovery
+
+如果 provider 报上下文超限，adapter 会统一抛 `ContextLimitError`。`agent_stream` 会做 emergency recovery：
+
+```text
+ContextLimitError
+  -> reported_cap if available
+  -> emergency threshold = max(256, cap - 200)
+  -> _prepare_request_context(override_token_threshold=emergency)
+  -> rebuild api_messages
+  -> retry stream_create
+```
+
+如果 emergency compact 后仍然超限，会更激进地截断所有大型 tool_result：
+
+```text
+_truncate_all_tool_results(session.messages, max_chars=2000)
+```
+
+然后再次 compact 并重试。
+
+这保证了即使用户把 `token_threshold` 设太大，runtime 也能在 API 报错后尽量自救。
+
+## 工具执行闭环
+
+当模型返回 `ToolUseBlock`：
+
+1. `agent_tools` 提取工具名和参数。
+2. 从 `tool_handlers` 找到 handler。
+3. 触发工具事件回调，让 CLI/remote 展示进度。
 4. 执行 handler。
-5. 截断过长工具结果，避免撑爆上下文。
-6. 将 `tool_result` 写回 session。
-7. 如果工具是 `compact`，执行手动压缩。
+5. 截断过长输出。
+6. 把结果包装成 `tool_result`。
+7. 追加到 `session.messages`。
+8. 下一轮模型请求看到工具结果后继续推理。
 
-这层不调用模型。它只负责把工具请求变成工具结果。
+这就是 agent 和普通 ChatBot 的本质区别。
 
-## MessageRouter 与 CLI 的复用关系
+`_execute_tool_blocks()` 会遍历 response 里的所有 `ToolUseBlock`。每个工具执行时会经历：
 
-CLI 和远程入口最终都调用 `agent_loop()`，区别在于：
+```text
+render_tool_start
+  -> emit ToolEvent(start)
+  -> find handler
+  -> execute handler
+  -> parse bash approval payload if bash
+  -> classify success/error
+  -> render_tool_finish
+  -> emit ToolEvent(finish)
+  -> log_tool_event
+  -> append tool_result block
+```
 
-- CLI 有 Rich console，可流式显示文本和工具状态。
-- 远程没有 console，通常收集最终文本后一次回复。
-- CLI session key 可以是随机 uuid 或用户选择。
-- 远程 session key 基于 transport 和 sender/conversation 稳定生成。
+工具失败不会默认让 runtime 崩溃，而是变成：
 
-这体现了 runtime 的复用价值：不同入口只负责适配消息和回复，核心 agent 能力一致。
+```text
+Error: ...
+```
 
-## ToolEvent 设计
+然后作为 `tool_result` 回填给模型。这样模型下一轮可以看到失败原因并调整策略。
 
-工具事件用于把内部工具执行过程暴露给 UI 或远程用户。比如远程配置 `tool_event_mode=start_and_finish` 时，可以在工具开始和结束时发送进度消息。
+工具结果写回 session 的格式是：
 
-这是用户体验层面的优化：长工具调用如果没有反馈，远程用户会以为机器人卡住。
+```json
+{
+  "role": "user",
+  "content": [
+    {
+      "type": "tool_result",
+      "tool_use_id": "...",
+      "content": "..."
+    }
+  ],
+  "model": {...}
+}
+```
 
-## token tracker 的作用
+工具输出会先经过 `_truncate_tool_result()`，避免一次大日志撑爆后续上下文。
 
-`TokenTracker` 不是 agent 决策核心，但对工程可观测性很重要：
+### bash approval
 
-- 记录 request_count。
-- 累计 input/output tokens。
-- 在 provider usage 缺失时显示 unavailable，而不是误报 0。
-- eval 中可用于请求预算限制。
+`bash` 工具比较特殊，因为它可能执行高风险命令。
 
-## 异常场景总结
+如果 bash handler 返回结构化 payload：
 
-| 场景 | runtime 处理 |
+- `bash.authorization_required`：需要用户审批。
+- `bash.blocked`：命令被策略阻断。
+
+CLI 场景下，runtime 会用 Rich `Confirm.ask()` 询问用户是否批准。用户批准后，会带 `approval_override=True` 再执行一次 handler。
+
+remote 场景下通常不能直接弹交互确认，所以 runtime 会把 pending approval 写入 session metadata，并返回一段授权请求文本，然后 `stop_agent=True` 暂停当前 agent loop，等待用户远程回复。
+
+如果命令被阻断，runtime 会把 blocked 文案作为错误结果返回，并停止当前 agent。
+
+### compact 工具
+
+模型调用 `compact` 工具时，`agent_tools` 不走普通 handler，而是标记 `manual_compact=True`，先返回一个 `Compressing...` tool_result，然后调用 `_ensure_context_under_threshold()` 做自适应压缩。
+
+注意这里和用户 CLI 输入 `/compact` 不完全一样：
+
+- 用户 `/compact` 是 CLI slash command，强制调用 `consolidate_session()` 压缩一次。
+- 模型调用 `compact` 工具，runtime 仍走 `_ensure_context_under_threshold()`，会按阈值判断是否需要压缩。
+
+这样设计是为了让用户主动命令符合直觉，同时模型工具调用仍受自动策略控制。
+
+## 空响应和错误处理
+
+runtime 处理几类常见异常：
+
+| 场景 | 处理方式 |
 | --- | --- |
-| provider 返回空 assistant | 非中断场景重试一次，仍为空则报错 |
-| 用户 Ctrl+C 中断 | 不写空 assistant 历史 |
-| 工具返回超长内容 | 工具层截断结果 |
-| 远程 agent 报错 | router 保存当前 session 后抛出，调用方处理 |
-| 模型持续 tool loop | request limit 可中断 |
+| provider 偶发空 assistant | 非用户中断时重试一次 |
+| 用户 Ctrl+C | 不写入空 assistant 历史 |
+| 工具执行失败 | 错误字符串作为 tool_result 回填 |
+| 工具输出过长 | 截断，避免撑爆上下文 |
+| 模型持续 tool loop | `max_requests` 可中断 |
+| 上下文超限 | emergency compact 后重试 |
+| bash 需要审批 | CLI 询问；remote 写 pending approval 并暂停 |
 
-## 面试 30 秒版本
+空响应处理比较重要。有些 provider 偶发返回空 assistant。runtime 不会立刻失败，而是在非用户中断场景下重试一次：
 
-> runtime 是 agent 状态机。`agent_loop()` 发起流式 LLM 请求，保存 assistant 响应；如果模型返回 `tool_use`，就执行工具、写入 `tool_result`，再继续请求模型，直到模型结束。上下文准备、流式处理和工具执行分别拆到独立文件，保证主循环足够清晰。
+```text
+_EMPTY_ASSISTANT_RETRY_LIMIT = 1
+```
 
-## 面试 1 分钟版本
+如果重试后仍为空，才抛 `RuntimeError("provider returned empty assistant response")`。
 
-> runtime 的核心是 `agent_loop()`。它每轮先检查请求预算，调用 stream 层请求模型，并把 usage 交给 token tracker。如果响应有内容，就写入 session；如果 provider 返回空响应，会区分用户中断和异常空包，并做一次重试。然后根据 `stop_reason` 判断是否需要执行工具。工具执行由 `agent_tools` 完成，会查 registry、执行 handler、截断结果、触发工具事件并把 tool_result 写回 session。CLI 和 QQ 远程入口最终都复用这套 loop。
+请求上限通过 `max_requests` 控制。只要 tracker 的 `request_count >= max_requests`，runtime 就抛出：
 
-## 深挖追问：如何避免主循环复杂化
+```text
+agent request limit reached (...)
+```
 
-可以回答：
+这在 eval 和远程场景很重要，可以避免模型无限 tool loop。
 
-> 我把主循环限制在状态转换上：请求模型、保存响应、判断工具、执行工具、循环。上下文压缩放在 agent_context，流式输出放在 agent_stream，工具执行放在 agent_tools。这样每个文件职责单一，测试和排错都更容易。
+## runtime 和 Plan/Build 的关系
+
+Plan/Build 不直接侵入 runtime。
+
+CLI 在调用 `agent_loop()` 之前，会根据 session metadata 拼 system prompt：
+
+```text
+base system_prompt(settings)
+  + approved_plan_prompt if plan approved
+  + active_step_prompt if plan approved
+```
+
+runtime 接收到的只是已经拼好的 `system` 字符串。它不知道用户当前是 Plan mode 还是 Build mode，也不理解 plan 的业务含义。
+
+这样做的好处是 runtime 保持通用：
+
+- CLI 可以用 Plan/Build。
+- eval strategy 可以直接注入 approved plan。
+- remote 可以不用 Plan/Build。
+- agent loop 不需要因为计划系统变复杂。
+
+## runtime 和 compaction 的关系
+
+compaction 是 runtime 请求前上下文准备的一部分，但具体逻辑拆在 `agent_context.py` 和 `compaction/` 下。
+
+runtime 关心的是：
+
+- 每次请求前调用 `_prepare_request_context()`。
+- 上下文超限时用 emergency threshold 再 compact。
+- 工具结果过长时截断。
+
+compaction 关心的是：
+
+- 怎么估算 tokens。
+- 怎么压缩旧 tool_result。
+- 怎么生成 history markdown。
+- 怎么维护 `consolidated_prefix` 和 `last_consolidated`。
+
+这种拆分避免 `agent_loop()` 里混入大量 token 和摘要细节。
+
+## runtime 和 token tracker 的关系
+
+`TokenTracker` 不是上下文控制器，而是 usage 统计器。
+
+每轮模型响应后：
+
+```python
+tracker.add(response.usage)
+```
+
+它会累计：
+
+- input tokens。
+- output tokens。
+- request count。
+- cost estimate。
+
+这些数据用于 CLI 底部显示和 eval report。自动 compact 不基于 tracker 的累计值，而是基于下一次请求的 input token 估算。
+
+## CLI 和 remote 如何复用 runtime
+
+CLI 和 remote 都调用 `agent_loop()`，区别在入口和回复方式：
+
+- CLI 有 Rich console，支持流式输出和工具状态 UI。
+- remote 通常收集最终文本，用 `ReplyPayload` 返回。
+- CLI session 可以由用户切换。
+- remote session key 基于 transport、private/group、sender/conversation 生成。
+
+eval 也复用 runtime。eval runner 会创建隔离 workspace、构造 settings/session/tools/client，然后调用真实 `agent_loop()`。所以 eval 验证的是同一套执行闭环，而不是 mock 出来的假能力。
+
+## 为什么拆成 agent / context / stream / tools
+
+runtime 没有把所有逻辑塞进一个大函数，而是拆成：
+
+| 文件 | 关注点 |
+| --- | --- |
+| `agent.py` | 状态机：请求模型、保存响应、判断是否执行工具、循环。 |
+| `agent_context.py` | 请求前上下文：message view、compaction、token threshold。 |
+| `agent_stream.py` | 模型请求：streaming、Ctrl+C、context limit recovery。 |
+| `agent_tools.py` | 工具执行：handler 调用、事件、日志、审批、tool_result。 |
+
+这样主循环可以保持很短，排错时也能快速定位：
+
+- 请求内容不对，看 `agent_context.py`。
+- 流式输出或上下文超限，看 `agent_stream.py`。
+- 工具执行或 bash 审批，看 `agent_tools.py`。
+- 循环停不下来或空响应，看 `agent.py`。
+
+## 面试讲法
+
+> runtime 是整个 agent 的状态机。`agent_loop()` 每轮请求模型，保存 assistant 响应；如果模型返回 `tool_use`，就通过 registry 执行工具，把结果作为 `tool_result` 写回 session，然后继续请求模型。上下文准备、流式请求和工具执行分别拆到 `agent_context`、`agent_stream`、`agent_tools`，所以主循环保持清晰，便于测试和排错。
+
+## 常见追问
+
+### 为什么不把所有逻辑写在 `agent_loop()`？
+
+因为主循环只应该表达状态机。压缩、流式、工具执行、远程回复都拆出去，能降低复杂度，也便于单独测试。
+
+### 工具失败为什么不直接抛异常？
+
+工具失败本身是模型需要看到的环境反馈。把错误作为 `tool_result` 回填，模型下一轮可以调整策略。
+
+### 如果模型一直调用工具怎么办？
+
+通过 request limit 控制，同时工具失败会返回明确错误，prompt 也要求不要盲目重试。

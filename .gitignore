@@ -16,3 +16,4 @@ eval_projects/
 eval/results/
 eval_runs/
 .opencode/
+.claude/

@@ -25,6 +25,7 @@ from rich.text import Text
 from mybot.cli._console import console
 
 from mybot.runtime.agent import agent_loop, _history_path_for_session, _prepare_request_context
+from mybot.compaction.auto import consolidate_session
 from mybot.app.agents_init import format_analysis_notice, upsert_agents_file_with_analysis
 from mybot.app.config import (
     credentials_configured,
@@ -197,28 +198,28 @@ def _handle_slash_compact(
     mcp_tools: list,
     tools: list,
 ) -> bool:
-    """处理 /compact 指令。手动触发 auto-compaction。返回 True 表示已处理。"""
+    """处理 /compact 指令。用户主动触发时强制压缩一次。返回 True 表示已处理。"""
     if not query.strip().lower().startswith("/compact"):
         return False
 
     history_path = _history_path_for_session(settings, session)
-    system = system_prompt(settings, mcp_tools=mcp_tools)
     prev_consolidated = session.last_consolidated
     try:
-        _prepare_request_context(
+        did_compact = consolidate_session(
             session,
-            settings=settings,
             client=client,
-            system=system,
-            tools=tools,
+            model_id=settings.model_id,
             history_path=history_path,
+            max_chars=settings.summarize_max_chars,
+            tail_messages=settings.summarize_tail_messages,
+            prefix_max_chars=settings.consolidated_prefix_max_chars,
         )
     except Exception as exc:
         console.print(f"[red]Compact failed:[/] {exc}\n")
         return True
 
     active = len(session.messages) - session.last_consolidated
-    if session.last_consolidated > prev_consolidated:
+    if did_compact and session.last_consolidated > prev_consolidated:
         compacted = session.last_consolidated - prev_consolidated
         console.print(
             f"[green]Compacted.[/] {compacted} messages summarized → "
@@ -227,7 +228,7 @@ def _handle_slash_compact(
         )
     else:
         console.print(
-            f"[dim]No compaction needed. {active} active messages, within threshold.[/]\n"
+            f"[dim]No compaction possible. {active} active messages remain.[/]\n"
         )
     return True
 

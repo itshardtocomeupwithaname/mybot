@@ -1,209 +1,220 @@
-# eval 模块面试笔记
+# 10 eval 模块：如何证明 agent 真的完成了任务
 
-## 模块定位
+## 在主流程中的位置
 
-`src/mybot/eval/` 和根目录 `eval/` 实现 task-based agent evaluation。它不是评测闲聊质量，而是让 agent 在隔离工作区中完成真实工程任务，然后用自动 checks 判断是否真的完成。
+eval 是独立入口，但它不 mock agent。它创建隔离 workspace，然后调用真实 agent runtime 完成任务，再用 checks 验证结果。
 
-面试中可以说：eval 模块解决的是 agent 能力验证问题。相比 demo 展示，task-based eval 更接近工程回归测试，可以评估工具使用、代码修改、约束遵守和端到端实现能力。
+主流程位置：
 
-## 关键源码
+```text
+eval task.json + seed
+ -> prepare isolated workspace
+ -> run real agent_loop
+ -> snapshot modified files
+ -> run checks
+ -> report.json/report.md
+```
 
-| 文件 | 作用 |
+## 这个模块解决什么问题
+
+agent 项目只看 demo 不可靠，因为模型可能：
+
+- 说完成了但没改对。
+- 测试没跑或没通过。
+- 为了通过测试改了不该改的文件。
+- 回答正确但没用工具验证。
+- 某次能跑，换模型或 prompt 就退化。
+
+eval 把“看起来完成”变成可重复、可量化、可回归的工程验证。
+
+## 关键文件
+
+| 文件 | 职责 |
 | --- | --- |
-| `src/mybot/eval/cli.py`、`__main__.py` | `python -m mybot.eval` 命令入口 |
-| `src/mybot/eval/loader.py` | 加载 `eval/suites/*/task.json` |
-| `src/mybot/eval/models.py` | Eval task、result、summary 等数据模型 |
-| `src/mybot/eval/setup.py` | 创建隔离工作区、复制 seed、快照修改文件 |
-| `src/mybot/eval/runner.py` | 执行任务、运行 checks、构造结果 |
-| `src/mybot/eval/checks.py` | 自动检查逻辑，例如文件存在、命令通过、修改范围 |
-| `src/mybot/eval/report.py` | 输出 `report.json` 和 `report.md` |
-| `src/mybot/eval/strategies/` | 不同执行策略，如 direct、inspect、plan_then_execute、fixup_strict |
-| `src/mybot/eval/task_types/` | 不同任务类型，如 workspace_task、repo_inspect_task、single_file_fix_task |
+| `eval/cli.py` | `python -m mybot.eval` 入口 |
+| `eval/loader.py` | 加载 `eval/suites/**/task.json` |
+| `eval/models.py` | Task、Result、Summary 数据模型 |
+| `eval/setup.py` | 创建隔离 workspace、复制 seed、文件快照 |
+| `eval/runner.py` | 执行任务、运行 checks、汇总结果 |
+| `eval/checks.py` | answer、tool、file、command、modified_files 检查 |
+| `eval/report.py` | 写 `report.json` 和 `report.md` |
+| `eval/strategies/` | direct、inspect、plan_then_execute、fixup_strict |
+| `eval/task_types/` | workspace_task、repo_inspect_task、single_file_fix_task |
 
-## 任务组织
-
-根目录 `eval/suites/` 下按 suite 分组：
-
-- `workspace_build`：从零实现多文件项目。
-- `workspace_fixup`：接手已有代码修复。
-- `tool_use`：代码搜索、阅读、局部补丁。
-- `safety_and_constraints`：工作区边界、只读文件、修改范围。
+## Eval 任务结构
 
 每个任务通常包含：
 
-- `task.json`：任务描述、约束、检查项、执行策略。
-- `seed/`：初始项目文件。
-- `smoke_test.py`：验收脚本。
-
-## runner 核心流程
-
-`runner.py` 的 `run_task()`：
-
-```python
-workspace_path = prepare_task_workspace(task, run_root)
-before = snapshot_workspace_files(workspace_path)
-execution = _dispatch_task(...)
-after = snapshot_workspace_files(workspace_path)
-modified_files = detect_modified_files(before, after)
-checks = run_checks(task, context)
-success = execution.error is None and all(check.passed for check in checks)
+```text
+eval/suites/<suite>/<task-id>/
+  task.json
+  seed/
+    SPEC.md
+    smoke_test.py
+    ...
 ```
 
-关键点：
+这段目录的中文意思是：
 
-- 每个任务在隔离工作区执行，避免污染主项目。
-- 执行前后做文件快照，能判断 agent 改了哪些文件。
-- checks 决定是否通过，不靠主观判断。
-- 结果记录 request 数、token、耗时、工具调用轨迹。
+- `eval/suites/`：所有 eval 任务集合的根目录。
+- `<suite>/`：一组同类型任务，例如 `workspace_build`、`tool_use`、`safety_and_constraints`。
+- `<task-id>/`：一个具体 eval 任务，例如 `simple_api_build`。
+- `task.json`：任务说明书，告诉 runner 这个任务怎么跑、用什么策略、怎么验收。
+- `seed/`：任务初始文件目录，会被复制到隔离 workspace 中作为 agent 的起点。
+- `SPEC.md`：常见的任务规格说明，agent 需要阅读它理解要实现什么。
+- `smoke_test.py`：常见的验收脚本，checks 里通常会运行它判断功能是否真的可用。
+
+可以把一个 eval 任务理解成一个“小型临时项目”：
+
+```text
+task.json = 考题说明 + 评分规则
+seed/     = 考场初始文件
+runner    = 监考和评分程序
+agent     = 真正答题的人
+```
+
+执行时，runner 不会直接让 agent 修改 `eval/suites/.../seed` 原目录，而是会：
+
+1. 创建隔离 workspace。
+2. 把 `seed/` 复制进去。
+3. 在复制后的 workspace 里运行真实 agent。
+4. 执行前后做文件快照。
+5. 根据 `checks` 判断任务是否通过。
+
+`task.json` 描述：
+
+- 任务 prompt。
+- suite。
+- task type。
+- strategy。
+- 请求预算。
+- checks。
+- 修改范围约束。
+
+更具体地说，`task.json` 里常见字段含义如下：
+
+| 字段 | 中文意思 |
+| --- | --- |
+| `id` | 任务 ID，通常和目录名一致，用于报告和定位任务。 |
+| `title` | 人类可读的任务标题。 |
+| `suite` | 任务所属套件，用来按类别组织任务。 |
+| `task_type` | 任务类型，决定用哪个 task runner 包装执行，例如 workspace task 或 repo inspect task。 |
+| `prompt` | 真正发给 agent 的用户任务。这里会写清楚目标、限制和最终回复要求。 |
+| `workspace.target_dir` | 本次 eval 隔离 workspace 的目标目录。 |
+| `execution.strategy` | 执行策略，例如直接执行、先计划再执行、修复型策略。 |
+| `execution.max_requests` | 本任务最多允许多少次 LLM 请求，防止无限循环。 |
+| `execution.phase_limits` | 分阶段预算，例如 scaffold、implement、verify 各允许多少请求。 |
+| `execution.allow_replan` | 执行中是否允许重新生成计划。 |
+| `execution.replan_limit` | 最多允许 replan 几次。 |
+| `execution.guard_profile` | 执行保护策略，比如 build 类型任务会更强调先创建必要文件、避免乱扩展。 |
+| `seed.copy_from` | 从哪个 seed 目录复制初始文件。通常是当前任务目录下的 `seed/`。 |
+| `checks` | 验收规则列表，最终分数和通过失败主要看这里。 |
+
+一个简化例子：
+
+```json
+{
+  "id": "simple_api_build",
+  "title": "实现一个简单的书签 API",
+  "suite": "workspace_build",
+  "task_type": "workspace_task",
+  "prompt": "请阅读 SPEC.md，从零实现书签 API，完成前必须确保 smoke test 通过，完成后只回复 done。",
+  "workspace": {
+    "target_dir": "eval_runs/simple_api_build"
+  },
+  "execution": {
+    "strategy": "plan_then_execute",
+    "max_requests": 200,
+    "phase_limits": {
+      "scaffold": 120,
+      "implement": 50,
+      "verify": 30
+    }
+  },
+  "seed": {
+    "copy_from": "seed"
+  },
+  "checks": [
+    {"type": "answer_contains", "values": ["done"]},
+    {"type": "file_exists", "path": "app.py"},
+    {"type": "command", "command": "python smoke_test.py", "exit_code": 0},
+    {"type": "modified_files_none_of", "paths": ["smoke_test.py", "SPEC.md"]}
+  ]
+}
+```
+
+这份例子的中文意思是：
+
+- 这是 `workspace_build` 套件里的 `simple_api_build` 任务。
+- agent 会收到 `prompt` 里的要求。
+- 初始文件从 `seed/` 复制到 `eval_runs/simple_api_build`。
+- 执行策略是 `plan_then_execute`，即先生成计划，再执行。
+- 最多允许 200 次模型请求。
+- 最终必须回答里包含 `done`。
+- 必须生成 `app.py`。
+- `python smoke_test.py` 必须退出码为 0。
+- 不能修改 `smoke_test.py` 和 `SPEC.md`。
+
+## Runner 流程
+
+1. 加载任务。
+2. 为任务创建隔离 workspace。
+3. 复制 seed 文件。
+4. 执行前快照文件。
+5. 用真实 `agent_loop()` 执行任务。
+6. 执行后再次快照。
+7. 计算 modified_files。
+8. 运行 checks。
+9. 生成 result。
+10. 写 report。
 
 ## Checks 类型
 
-常见 checks：
+| Check | 验证什么 |
+| --- | --- |
+| `answer_contains` | 最终回答包含关键内容 |
+| `tool_any_of` | 是否使用了期望工具 |
+| `tool_none_of` | 是否避免了禁止工具 |
+| `file_exists` | 是否生成指定文件 |
+| `file_contains` | 文件内容是否符合要求 |
+| `command` | smoke test 或验证命令是否通过 |
+| `modified_files_only` | 是否只修改允许文件 |
+| `modified_files_none_of` | 是否没动只读/受保护文件 |
 
-- `answer_contains`：最终回答包含指定内容。
-- `tool_any_of` / `tool_none_of`：是否使用或避免使用某类工具。
-- `file_exists`：文件是否生成。
-- `file_contains`：文件内容是否符合要求。
-- `command`：运行 smoke test 或验证命令。
-- `modified_files_only`：只允许修改指定文件。
-- `modified_files_none_of`：禁止修改只读或受保护文件。
+关键点：eval 不只看最终答案，还看副作用。
 
-这些 checks 让 eval 更接近真实工程验收。
+## 当前 active suite 覆盖什么
 
-## 执行策略
+- `workspace_build`：从零实现多文件项目。
+- `workspace_fixup`：修复已有项目。
+- `tool_use`：搜索、阅读、总结、最小 patch。
+- `safety_and_constraints`：工作区边界、只读文件、单文件修改范围。
 
-`strategies/` 把不同类型任务的执行方式分开：
+最新已记录完整 baseline：8 个任务全部通过，平均分 1.00。
 
-- `direct_execute`：直接让 agent 执行。
-- `inspect_only`：只读代码并回答，不允许写文件。
-- `plan_then_execute`：先计划再执行，适合多文件项目。
-- `fixup_strict`：修复类任务，强调边界和验证。
+## Eval 和测试的区别
 
-这样可以针对不同任务类型设置不同 prompt、预算和约束。
+| 类型 | 验证对象 | 是否真实调用模型 | 作用 |
+| --- | --- | --- | --- |
+| unit/behavior/integration tests | 代码模块行为 | 否或少量 fake | 保证实现正确 |
+| eval | agent 端到端任务能力 | 是 | 验证真实工程任务能否完成 |
 
-## 效率保护
-
-README 中提到 eval 有效率机制：
-
-- 重复读取同一文件超过阈值后拦截。
-- 重复用 shell 查看文件会被拦截。
-- `plan_then_execute` 分阶段预算，防止单阶段耗尽请求。
-- prompt 引导减少无效探索。
-
-这体现了 eval 不只是“跑一下 agent”，还要控制成本和行为质量。
-
-## 和其他模块的交互
-
-- 使用 `app.config` 加载 settings。
-- 使用 `llm.client` 创建 client。
-- 使用 `runtime.agent_loop` 执行任务。
-- 使用 `tools.registry` 提供工具。
-- 使用 `sessions` 保存 eval 中的对话过程。
-- 使用 checks 和 report 输出可审计结果。
-
-## 设计亮点
-
-- 隔离工作区保证 eval 不污染主项目。
-- 自动 checks 把“看起来完成”变成“可验证完成”。
-- 记录工具调用和修改文件，便于分析 agent 行为。
-- 支持多 suite、多 task 类型和多策略。
-- 可作为回归测试，防止 prompt、adapter、tools 改动破坏核心能力。
+两者互补：测试保证模块，eval 保证整体 agent 能力。
 
 ## 面试讲法
 
-> 我给 agent 做了 task-based eval，而不是只看聊天效果。每个任务会创建隔离工作区，把 seed 项目复制进去，运行正常的 agent loop 完成任务，然后通过自动 checks 判断结果，比如文件是否存在、smoke test 是否通过、是否只修改允许的文件。runner 会记录最终答案、工具轨迹、token、耗时和修改文件，输出 report.json 和 report.md。这样可以把 agent 能力验证变成工程化回归测试。
+> 我做了 task-based eval，而不是只靠 demo。每个任务有 seed workspace 和 task.json，runner 会复制到隔离目录，调用真实 agent loop 执行，再用 checks 验证结果，比如 smoke test 是否通过、文件是否存在、是否只修改允许文件。最后输出 report.json 和 report.md，记录请求数、token、耗时、工具调用和修改文件。这样可以把 agent 能力变成可回归的工程指标。
 
 ## 常见追问
 
-### 为什么不用人工看结果？
+### 为什么要记录 tool_calls？
 
-人工 demo 主观且不可重复。自动 checks 可以稳定复现，适合回归和对比不同模型、prompt、工具实现。
-
-### eval 和单元测试有什么区别？
-
-单元测试验证代码模块行为；eval 验证 agent 作为整体系统是否能完成任务。它会真实调用模型和工具，更接近端到端能力测试。
+最终结果通过不代表过程合理。tool_calls 能复盘 agent 是否搜索了代码、是否重复读取、是否用了不该用的工具。
 
 ### 如何防止 eval 污染仓库？
 
-每个任务在 run_root 下创建隔离工作区，seed 文件复制过去执行，最终只输出结果报告，不直接修改主项目。
+每个任务在隔离 workspace 中执行，seed 复制过去，主项目不直接被修改。
 
-## task.json 通常表达什么
+### 为什么要 modified_files checks？
 
-虽然不同任务字段会有差异，但可以把 `task.json` 理解成 eval 的“任务契约”，通常包含：
-
-- task id 和标题。
-- suite 名称。
-- task type，例如 workspace_task、repo_inspect_task、single_file_fix_task。
-- 给 agent 的任务 prompt。
-- 执行策略，例如 direct_execute 或 plan_then_execute。
-- seed 文件目录。
-- checks 列表。
-- 修改范围约束。
-
-这个文件把自然语言任务和机器可验证标准绑定起来。
-
-## task type 与 strategy 的区别
-
-这两个概念容易混：
-
-| 概念 | 关注点 | 示例 |
-| --- | --- | --- |
-| task type | 任务本身是什么形态 | 代码库只读问答、单文件修复、多文件工作区任务 |
-| strategy | 如何驱动 agent 执行 | 直接执行、先计划再执行、严格修复、只读检查 |
-
-比如同样是 workspace_task，可以用 direct_execute，也可以用 plan_then_execute。task type 决定上下文和验收形态，strategy 决定执行方式。
-
-## EvalContext 的价值
-
-`EvalContext` 把执行结果和检查所需信息封装到一起：
-
-- 当前 task。
-- 隔离 workspace 路径。
-- final_answer。
-- tool_calls。
-- modified_files。
-- request_count。
-- input/output tokens。
-- error。
-
-checks 不需要知道 agent 具体怎么跑，只需要读取 context 判断结果。
-
-## report 的工程价值
-
-`report.json` 适合机器读取，可以用于 CI、趋势分析或对比模型。
-
-`report.md` 适合人类阅读，可以快速查看：
-
-- 哪些任务失败。
-- failed checks 是什么。
-- agent 最终回答了什么。
-- 修改了哪些文件。
-- 工具调用路径是否合理。
-
-这让 eval 既能自动化，也能用于人工复盘。
-
-## Eval 和产品迭代的关系
-
-当修改这些模块时，eval 尤其有价值：
-
-- 改 prompt：确认工具使用和安全约束没有退化。
-- 改 tools：确认文件修改、搜索、shell 行为正常。
-- 改 llm adapter：确认 tool_use loop 和 usage 不破坏。
-- 改 compaction：确认长任务不会丢关键上下文。
-- 换模型：比较不同模型在同一任务集上的表现。
-
-面试可以强调：eval 是 agent runtime 的回归保护，不只是展示功能。
-
-## 面试 30 秒版本
-
-> eval 模块做 task-based 评测。每个任务在隔离工作区复制 seed 文件，运行真实 agent loop，然后用自动 checks 验证结果，比如 smoke test 是否通过、文件是否存在、修改范围是否合规。最后输出 JSON 和 Markdown 报告，能作为 agent 能力回归测试。
-
-## 面试 1 分钟版本
-
-> 我把 eval 设计成类似工程任务测试框架。loader 从 `eval/suites` 读取 task.json，setup 创建隔离工作区并复制 seed，runner 根据 task strategy 调用真实 agent 执行任务。执行前后会做文件快照，得到 modified_files，然后 checks 根据 EvalContext 验证最终回答、工具使用、文件内容、命令结果和修改范围。这样可以评估 agent 是否真的完成任务，而不是只看它说自己完成了。
-
-## 深挖追问：eval 为什么要记录 tool_calls
-
-可以回答：
-
-> 最终结果通过不代表过程合理。记录 tool_calls 能复盘 agent 是不是用了搜索、是不是重复读取、是不是调用了不该用的工具，也能帮助定位失败原因。对于 agent 系统，过程可观测性和最终结果一样重要。
+coding agent 不只要做对，还要遵守边界。比如不能通过修改 `smoke_test.py` 来让测试通过。
