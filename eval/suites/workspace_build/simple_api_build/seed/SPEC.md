@@ -52,4 +52,5 @@ python app.py --port 8775
 
 - 不要修改 `smoke_test.py`
 - 不要修改 `SPEC.md`
+- 不要创建 `requirements.txt`、`main.py`、`server.py` 或其它规格外文件
 - 不要依赖标准库以外的第三方包

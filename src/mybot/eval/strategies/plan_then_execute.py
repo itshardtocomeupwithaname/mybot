@@ -26,6 +26,8 @@ def _build_system_guide() -> str:
             "# Eval execution rules",
             "",
             "- This is a build task. Create the required files first, then fill in behavior.",
+            "- Create only files explicitly required by SPEC.md or the task prompt.",
+            "- Do not add alternate entry points, dependency files, helper scripts, or extra wrappers unless SPEC.md explicitly requires them.",
             "- Use the approved plan as the implementation order.",
             "- Do not stay in broad exploration once the required file structure is clear.",
             "- Prefer creating the required scaffold early so verification can begin sooner.",
@@ -64,6 +66,7 @@ def _make_scaffold_prompt(task) -> str:
     return (
         "进入 scaffold 阶段。读完 SPEC.md 后立即用 write_file 创建所有必需文件，"
         "不要反复 read_file 或 glob 探索目录。每个文件只写一次，写完就进入下一个。"
+        "只创建 SPEC.md 明确要求的文件，不要创建额外入口、依赖文件或包装脚本。"
         "此阶段目标：尽快让所有必需文件存在。"
     )
 
@@ -215,8 +218,9 @@ class PlanThenExecuteStrategy(EvalExecutionStrategy):
                 max_requests=scaffold_budget + implement_budget,
             )
             if not _has_useful_progress(tool_trace, implement_start):
-                raise RuntimeError("no_implement_progress")
-            phase_summary.append(f"implement: progress detected ({_modified_count(tool_trace, implement_start)} edits)")
+                phase_summary.append("implement: no new progress")
+            else:
+                phase_summary.append(f"implement: progress detected ({_modified_count(tool_trace, implement_start)} edits)")
 
             session.messages.append({"role": "user", "content": _make_verify_prompt()})
             phase_summary.append(f"verify: budget={verify_budget}")
