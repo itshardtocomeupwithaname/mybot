@@ -485,6 +485,34 @@
 
 ---
 
+### 默认 system prompt 调优：提升 reference 对齐能力而非只做“近似正确”实现
+
+- **日期**：2026-05-19
+- **现象**：在 `opencode-bench` 的真实工程任务里，agent 经常能做出“功能大体对”的实现，但仍被 judge 判错。典型表现是 API 签名通过，但 `logic-equivalence`、`integration-points`、`test-coverage` 失分，因为实现细节没有贴近参考改动。
+- **背景**：
+  - 主要观察来自 `sentry-uptime-detector`、`sst-opencode-session-rename`、`helix-db-cli-update` 等任务。
+  - 这些任务不是完全不会做，而是经常出现以下偏差：
+    1. 代码库里有多个相似实现时，先盯上“相似旧路径”，没有优先锁定真正目标落点。
+    2. 产出语义上可工作的改法，但状态来源、条件 shape、结构包装、文案字面量或测试 setup 与相邻实现不一致。
+    3. 验证阶段只确认“功能出现了”，没有检查是否与既有实现模式机械对齐。
+- **原因**：旧的默认 prompt 已强调 existing implementation first、smallest diff first、behavior-first verification，但对“目标路径识别”和“精确复刻相邻模式”的约束仍不够强，导致模型容易产出“合理但不够像 reference”的实现。
+- **解决**：在 [`src/mybot/app/prompt.py`](../src/mybot/app/prompt.py) 的默认 system prompt 中做三处通用增强，不增加 benchmark 专用分支：
+  1. **目标落点优先**：在 `Coding task workflow` 中明确，当代码库里有多个相似实现时，先识别哪个才是当前任务真正的目标路径，其他相似代码只能当参考，不能把“相似实现已存在”误当成“目标实现已完成”。
+  2. **优先精确匹配本地模式**：在 `Edit precisely` 中明确，扩展已有行为时，优先复用相邻实现的 state source、condition shape、helper/component family、registration scope、layout wrapper 以及附近文案/常量，而不是做语义相近但结构不同的重写。
+  3. **验证结构与状态分支对齐**：在 `Finish with verification` 中要求验证不仅覆盖最终功能，还要检查 state branches、call arguments、structural insertion point、visible strings 和 test setup 是否与周边实现保持一致。
+- **相关文件**：[`src/mybot/app/prompt.py`](../src/mybot/app/prompt.py)
+- **验证结果**：
+  - 在 `sentry-uptime-detector` 上，这轮通用 prompt 调优后，使用同一 judge（`gpt-5.4`）重跑，分数从 `0.200` 提升到 `0.500`。
+  - 具体变化：
+    - `api-signature`：`1.000` -> `1.000`
+    - `logic-equivalence`：`0.000` -> `1.000`
+    - `integration-points`：仍为 `0.000`
+    - `test-coverage`：仍为 `0.000`
+  - 同时输入 token 从 `505822` 降到 `338792`，说明这轮 prompt 增强没有拖慢任务，反而减少了无效探索。
+- **备注**：这次改动的目标不是针对某一个 benchmark 任务打补丁，而是提升一类任务上的通用能力：在相似实现并存、参考细节重要的仓库里，避免“做出了一个可用版本，但没有做成项目里真正想要的那个版本”。
+
+---
+
 ### 模板（复制后填写）
 
 - **日期**：

@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
+import time
 import uuid
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 from typing import Optional
 
 import typer
@@ -31,6 +35,7 @@ from mybot.app.config import (
     state_dir,
     system_prompt,
     user_skills_dir,
+    default_project_state_dir,
 )
 from mybot.app.doctor import format_doctor_report, run_doctor
 from mybot.llm.client import create_llm_client
@@ -49,6 +54,7 @@ from mybot.sessions import (
 )
 from mybot.runtime.token_tracker import TokenTracker
 from mybot.tools.definitions import build_tool_registry
+from mybot.tools.command_risk import assess_command_risk
 
 from mybot.cli.config_wizard import _resolve_cfg_path, run_interactive_config
 from mybot.cli.plan_handlers import (
@@ -72,6 +78,24 @@ from mybot.cli.session_handlers import (
 )
 
 log = logging.getLogger(__name__)
+
+_DESKTOP_TOOL_NAMES = frozenset(
+    {
+        "open_app",
+        "open_url",
+        "list_windows",
+        "focus_window",
+        "type_text",
+        "press_keys",
+        "scroll",
+        "click",
+        "screenshot",
+        "crop_screenshot",
+        "ocr_screenshot",
+        "locate_text",
+        "click_text",
+    }
+)
 
 MYBOT_ASCII_BANNER = """\
  ███╗   ███╗██╗   ██╗██████╗  ██████╗ ████████╗
@@ -269,6 +293,182 @@ def _reload_model_runtime(
         f"[dim]({new_settings.api_type} / {new_settings.model_id})[/]"
     )
     return new_settings, new_client, new_handlers, new_tools, new_tracker
+
+
+def _read_task_prompt(prompt: str | None, prompt_file: Path | None) -> str:
+    if prompt and prompt_file is not None:
+        raise RuntimeError("--prompt and --prompt-file cannot be used together")
+    if prompt_file is not None:
+        return prompt_file.read_text(encoding="utf-8")
+    if prompt is not None:
+        return prompt
+    raise RuntimeError("Either --prompt or --prompt-file is required")
+
+
+def _assistant_text_from_session(session: Session) -> str:
+    for message in reversed(session.messages):
+        if message.get("role") != "assistant":
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts: list[str] = []
+            for block in content:
+                if isinstance(block, dict) and block.get("type") == "text":
+                    parts.append(str(block.get("text") or ""))
+                elif hasattr(block, "type") and getattr(block, "type", None) == "text":
+                    parts.append(str(getattr(block, "text", "")))
+            return "".join(parts).strip()
+    return ""
+
+
+def _filter_tools(
+    handlers: dict[str, Any],
+    tools: list[dict[str, Any]],
+    *,
+    enable_subagent: bool,
+    enable_desktop_tools: bool,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    disabled = set()
+    if not enable_subagent:
+        disabled.add("run_subagent")
+    if not enable_desktop_tools:
+        disabled.update(_DESKTOP_TOOL_NAMES)
+    if not disabled:
+        return handlers, tools
+    return (
+        {name: handler for name, handler in handlers.items() if name not in disabled},
+        [tool for tool in tools if tool.get("name") not in disabled],
+    )
+
+
+def _apply_bash_approval_policy(handlers: dict[str, Any], policy: str) -> None:
+    bash_handler = handlers.get("bash")
+    if bash_handler is None:
+        return
+    normalized = policy.strip().lower()
+
+    def _wrapped_bash(**kwargs: Any) -> str:
+        command = str(kwargs.get("command") or "")
+        risk = assess_command_risk(command)
+        if normalized == "always_allow":
+            kwargs["approval_override"] = True
+        elif normalized == "risk_aware_auto":
+            if risk.action == "ask":
+                kwargs["approval_override"] = True
+        elif normalized == "strict":
+            if risk.action != "allow":
+                return f"Error: Command rejected by strict approval policy: {command}"
+        else:
+            raise RuntimeError(f"Unsupported approval policy: {policy}")
+        return bash_handler(**kwargs)
+
+    handlers["bash"] = _wrapped_bash
+
+
+def _run_headless_task(
+    *,
+    cfg_path: Path,
+    workdir: Path | None,
+    prompt: str,
+    strategy: str,
+    max_requests: int | None,
+    approval_policy: str,
+    enable_subagent: bool,
+    enable_compaction: bool,
+    enable_mcp: bool,
+    enable_desktop_tools: bool,
+) -> dict[str, Any]:
+    if strategy != "build-only":
+        raise RuntimeError("Only build-only strategy is implemented in this phase")
+
+    settings = load_settings(cfg_path)
+    settings = replace(settings, stream_output=False)
+    if workdir is not None:
+        resolved_workdir = workdir.expanduser().resolve()
+        settings = replace(
+            settings,
+            workdir=resolved_workdir,
+            state_dir=default_project_state_dir(resolved_workdir),
+        )
+    if not enable_compaction:
+        settings = replace(settings, token_threshold=10**12)
+
+    settings.workdir.mkdir(parents=True, exist_ok=True)
+    settings.state_dir.mkdir(parents=True, exist_ok=True)
+    sync_steering_templates(settings.workdir, state_dir())
+    sync_bundled_into_user_skills(user_skills_dir())
+    setup_logging(settings.log_level, log_file=settings.log_file)
+
+    mcp_manager: MCPManager | None = None
+    try:
+        if enable_mcp and settings.mcp_servers:
+            mcp_manager = MCPManager(settings.mcp_servers, settings.workdir)
+            mcp_manager.start()
+        client = create_llm_client(settings)
+        handlers, tools = build_tool_registry(settings, client, mcp_manager=mcp_manager)
+        handlers, tools = _filter_tools(
+            handlers,
+            tools,
+            enable_subagent=enable_subagent,
+            enable_desktop_tools=enable_desktop_tools,
+        )
+        _apply_bash_approval_policy(handlers, approval_policy)
+
+        manager = SessionManager(settings.state_dir)
+        session = manager.get_or_create(f"bench-{uuid.uuid4().hex}")
+        session.metadata[_MODE_METADATA_KEY] = "build"
+        history = session.messages
+        tracker = TokenTracker(model_id=settings.model_id)
+        mcp_tools = mcp_manager.get_tools() if mcp_manager else []
+        system = system_prompt(settings, mcp_tools=mcp_tools)
+
+        history.append({"role": "user", "content": prompt, "model": model_ref_from_settings(settings).to_dict()})
+        session.title = clip_session_title(prompt)
+
+        started_at = time.perf_counter()
+        error: str | None = None
+        try:
+            agent_loop(
+                session,
+                settings=settings,
+                client=client,
+                system=system,
+                tool_handlers=handlers,
+                tools=tools,
+                console=None,
+                tracker=tracker,
+                max_requests=max_requests,
+            )
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            log.warning("headless task failed: %s", exc, exc_info=True)
+        finally:
+            duration_ms = int((time.perf_counter() - started_at) * 1000)
+            manager.save(session)
+
+        return {
+            "status": "error" if error else "success",
+            "strategy": strategy,
+            "final_answer": _assistant_text_from_session(session),
+            "error": error,
+            "duration_ms": duration_ms,
+            "request_count": tracker.request_count,
+            "input_tokens": tracker.input_tokens if tracker.has_usage_data else None,
+            "output_tokens": tracker.output_tokens if tracker.has_usage_data else None,
+            "session_id": session.key,
+            "history_path": str(manager.history_path(session.key)),
+            "phase_summary": {
+                "plan_generated": False,
+                "plan_auto_approved": False,
+                "subagent_enabled": enable_subagent,
+                "compaction_enabled": enable_compaction,
+            },
+        }
+    finally:
+        if mcp_manager is not None:
+            mcp_manager.stop()
 
 
 def _handle_slash_model(
@@ -592,6 +792,136 @@ def init_command(
         )
     )
     console.print()
+
+
+@app.command("run-task")
+def run_task_command(
+    config: Optional[Path] = typer.Option(
+        None,
+        "--config",
+        "-c",
+        help="Path to config.json (default: ~/.mybot/config.json).",
+        exists=False,
+        file_okay=True,
+        dir_okay=False,
+        resolve_path=True,
+    ),
+    workdir: Optional[Path] = typer.Option(
+        None,
+        "--workdir",
+        help="Workspace/repository directory for this task.",
+        exists=False,
+        file_okay=False,
+        dir_okay=True,
+        resolve_path=True,
+    ),
+    prompt: Optional[str] = typer.Option(
+        None,
+        "--prompt",
+        help="Task prompt text. Mutually exclusive with --prompt-file.",
+    ),
+    prompt_file: Optional[Path] = typer.Option(
+        None,
+        "--prompt-file",
+        help="File containing the task prompt.",
+        exists=True,
+        file_okay=True,
+        dir_okay=False,
+        resolve_path=True,
+    ),
+    output_json: Optional[Path] = typer.Option(
+        None,
+        "--output-json",
+        help="Write structured run result JSON to this path.",
+        exists=False,
+        file_okay=True,
+        dir_okay=False,
+        resolve_path=True,
+    ),
+    max_requests: Optional[int] = typer.Option(
+        None,
+        "--max-requests",
+        help="Maximum LLM requests for this task.",
+        min=1,
+    ),
+    strategy: str = typer.Option(
+        "build-only",
+        "--strategy",
+        help="Execution strategy. Currently only build-only is implemented.",
+    ),
+    approval_policy: str = typer.Option(
+        "risk_aware_auto",
+        "--approval-policy",
+        help="Bash approval policy: risk_aware_auto, always_allow, or strict.",
+    ),
+    enable_subagent: bool = typer.Option(
+        True,
+        "--enable-subagent/--disable-subagent",
+        help="Enable the run_subagent tool.",
+    ),
+    enable_compaction: bool = typer.Option(
+        True,
+        "--enable-compaction/--disable-compaction",
+        help="Enable automatic context compaction.",
+    ),
+    enable_mcp: bool = typer.Option(
+        False,
+        "--enable-mcp/--disable-mcp",
+        help="Enable configured MCP servers for this headless run.",
+    ),
+    enable_desktop_tools: bool = typer.Option(
+        False,
+        "--enable-desktop-tools/--disable-desktop-tools",
+        help="Enable desktop automation tools.",
+    ),
+) -> None:
+    """Run one task non-interactively and emit structured JSON for benchmarks."""
+    cfg_path = _resolve_cfg_path(config)
+    ensure_config_file(cfg_path)
+    result: dict[str, Any]
+    try:
+        task_prompt = _read_task_prompt(prompt, prompt_file)
+        result = _run_headless_task(
+            cfg_path=cfg_path,
+            workdir=workdir,
+            prompt=task_prompt,
+            strategy=strategy,
+            max_requests=max_requests,
+            approval_policy=approval_policy,
+            enable_subagent=enable_subagent,
+            enable_compaction=enable_compaction,
+            enable_mcp=enable_mcp,
+            enable_desktop_tools=enable_desktop_tools,
+        )
+    except Exception as exc:
+        result = {
+            "status": "error",
+            "strategy": strategy,
+            "final_answer": "",
+            "error": f"{type(exc).__name__}: {exc}",
+            "duration_ms": None,
+            "request_count": 0,
+            "input_tokens": None,
+            "output_tokens": None,
+            "session_id": None,
+            "history_path": None,
+            "phase_summary": {
+                "plan_generated": False,
+                "plan_auto_approved": False,
+                "subagent_enabled": enable_subagent,
+                "compaction_enabled": enable_compaction,
+            },
+        }
+
+    encoded = json.dumps(result, ensure_ascii=False, indent=2)
+    if output_json is not None:
+        output_json.parent.mkdir(parents=True, exist_ok=True)
+        output_json.write_text(encoded + "\n", encoding="utf-8")
+    else:
+        console.print(encoded)
+    if result.get("status") != "success":
+        raise typer.Exit(code=1)
+
 
 @app.command("serve")
 def serve_command(
