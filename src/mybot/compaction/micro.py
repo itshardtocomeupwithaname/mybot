@@ -36,7 +36,10 @@ def micro_compact(
             content = msg.get("content", [])
             if isinstance(content, list):
                 for block in content:
-                    if hasattr(block, "type") and block.type == "tool_use":
+                    if isinstance(block, dict):
+                        if block.get("type") == "tool_use":
+                            tool_name_map[str(block.get("id") or "")] = str(block.get("name") or "unknown")
+                    elif hasattr(block, "type") and block.type == "tool_use":
                         tool_name_map[block.id] = block.name
 
     # 旧 tool_result：替换为占位符

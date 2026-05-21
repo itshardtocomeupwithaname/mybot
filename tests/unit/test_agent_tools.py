@@ -65,3 +65,29 @@ def test_execute_tool_blocks_cli_rejects_bash(monkeypatch, settings, tmp_workdir
 
     assert result.stop_agent is False
     assert session.messages[-1]["content"][0]["content"] == "User declined bash command execution"
+
+
+def test_execute_tool_blocks_blocked_bash_does_not_stop_agent(settings, tmp_workdir):
+    session = Session.empty("cli:test")
+    response = _tool_response("tool-1", "bash", {"command": "format C:"})
+
+    def bash_handler(**kwargs):
+        return '{"kind":"bash.blocked","command":"format C:","action":"deny","categories":["disk"],"reasons":["disk formatting command detected"],"background":false,"name":null}'
+
+    result = _execute_tool_blocks(
+        response=response,
+        session=session,
+        settings=settings,
+        client=None,
+        system="",
+        tools=[],
+        tool_handlers={"bash": bash_handler},
+        history_path=Path(tmp_workdir) / "history.md",
+        console=None,
+        tool_event_callback=None,
+    )
+
+    assert result.stop_agent is False
+    content = session.messages[-1]["content"][0]["content"]
+    assert "已拒绝执行该命令" in content
+    assert "format C:" in content

@@ -218,4 +218,4 @@ def _handle_bash_payload(
         text = format_approval_request_text(payload)
         return text, "success", None, True, text
     text = format_blocked_text(payload)
-    return text, "error", text, True, text
+    return text, "error", text, False, None

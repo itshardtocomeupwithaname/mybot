@@ -21,7 +21,16 @@ def test_run_read_supports_offset_limit_and_line_numbers(tmp_workdir: Path):
     assert "Lines: 2-3 of 4" in result
     assert "2: b" in result
     assert "3: c" in result
-    assert "More: 1 additional lines not shown" in result
+    assert "More: 1 additional lines not shown. Use offset=4 to continue." in result
+
+
+def test_run_read_marks_end_of_file(tmp_workdir: Path):
+    run_write("notes/test.txt", "a\nb", tmp_workdir)
+
+    result = run_read("notes/test.txt", tmp_workdir)
+
+    assert "Lines: 1-2 of 2" in result
+    assert "End of file - total 2 lines" in result
 
 
 def test_run_read_rejects_offset_beyond_end(tmp_workdir: Path):

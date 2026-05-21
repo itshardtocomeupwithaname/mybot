@@ -4,7 +4,7 @@ from pathlib import Path
 
 from mybot.tools.paths import safe_path
 
-_DEFAULT_READ_LIMIT = 200
+_DEFAULT_READ_LIMIT = 2000
 _MAX_TEXT_CHARS = 50000
 
 
@@ -34,7 +34,9 @@ def run_read(
 
         header = f"File: {path}\nLines: {start}-{end if total else 0} of {total}"
         if end < total:
-            header += f"\nMore: {total - end} additional lines not shown"
+            header += f"\nMore: {total - end} additional lines not shown. Use offset={end + 1} to continue."
+        else:
+            header += f"\nEnd of file - total {total} lines"
         text = f"{header}\n\n{body}" if body else header
         return text[:_MAX_TEXT_CHARS]
     except Exception as e:

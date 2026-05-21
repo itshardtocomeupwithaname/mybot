@@ -536,6 +536,36 @@
 
 ---
 
+### `read_file` 反复读取同一批文件，简单任务迟迟不进入编辑
+
+- **日期**：2026-05-21
+- **现象**：在 Conduit 训练任务中，模型已经完整读取关键短文件后仍反复调用 `read_file`，例如 Profile 页新增 About Me Tab 时，多次重复读取 `Profile.jsx`、`main.jsx`、`NavItem.jsx`、`getProfile.js` 等文件。日志里这些文件只有几十行，已经完整读完，但模型仍继续确认，导致小前端任务耗时、耗 token，体验像“卡住在读文件”。
+- **背景**：该问题主要出现在 plan -> build 的小功能实现流程。系统会插入如下模式切换提示：
+
+  ```xml
+  <system-reminder>
+  Your operational mode has changed from plan to build.
+  You are no longer in read-only mode.
+  You are permitted to make file changes, run shell commands, and utilize your arsenal of tools as needed.
+  </system-reminder>
+  ```
+
+  这类提示能告知模型“现在可以编辑”，但不会强制它停止重复读取；模型在不确定时仍可能继续用 `read_file` 恢复上下文或延迟决策。
+- **原因**：
+  1. 模型没有宿主侧显式的“已完整读取文件清单”，每轮只是从越来越长的消息历史中重新注意工具结果。
+  2. 旧 `read_file` 默认窗口只有 200 行，容易让模型形成“需要分段继续读”的习惯；即使本次文件较短，也没有足够强的 End-of-file 信号。
+  3. 工具描述只说“可按窗口读文件”，没有明确要求：若输出已经到文件末尾，不要重复读取同一范围，而应进入编辑、总结或提出具体问题。
+  4. 参考 opencode 后确认，主流实现通常通过更大的默认读取窗口、明确的 EOF/offset 提示和工具说明减少重复读取；显式 duplicate-read guard 不一定是默认策略。
+- **解决**：先采用低侵入的 opencode 风格调整，不增加硬性重复读取拦截：
+  1. 将 `read_file` 默认读取窗口从 200 行提高到 2000 行，尽量一次给足小/中等源码文件上下文。
+  2. 当文件已读到末尾时，在工具输出中明确追加 `End of file - total N lines`。
+  3. 当还有剩余内容时，输出明确提示 `Use offset=... to continue`，避免模型猜测下一段位置。
+  4. 增强 `read_file` tool schema 描述：默认返回 2000 行；看到 End of file 后不要重复读取同一范围；只有提示 more lines not shown 时才使用更大 offset；避免 tiny repeated slices。
+- **相关文件**：[`src/mybot/tools/filesystem.py`](../src/mybot/tools/filesystem.py)、[`src/mybot/tools/schemas.py`](../src/mybot/tools/schemas.py)、[`tests/unit/test_filesystem.py`](../tests/unit/test_filesystem.py)
+- **验证结果**：`python -m pytest tests/unit/test_filesystem.py` 通过（13 passed）。后续在 Conduit 小任务中观察到重复读取现象有所缓解，但这不是严格的防重复机制；若再次出现明显循环，应考虑增加 runtime 级 read range 去重/探索预算 guard。
+
+---
+
 ### 模板（复制后填写）
 
 - **日期**：
