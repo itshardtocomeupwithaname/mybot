@@ -370,6 +370,11 @@ def test_system_prompt_mentions_agent_md_on_demand_and_includes_user_profile_and
     assert "Answer from the `list_tools` result" in system_prompt_text
     assert "call `list_tools` first" in system_prompt_text
     assert "Do not claim tools from other environments or generic assistant capabilities" in system_prompt_text
+    assert "Requirement triage before implementation" in system_prompt_text
+    assert "ask up to 3 focused clarification questions" in system_prompt_text
+    assert "client-controlled server state" in system_prompt_text
+    assert "Ambiguity handling" in system_prompt_text
+    assert "do not ask clarification questions by default" in system_prompt_text
     assert "| Tool | Role |" not in system_prompt_text
     assert "read_user_profile" in system_prompt_text
     assert "update_user_profile" in system_prompt_text

@@ -566,6 +566,15 @@
 
 ---
 
+### 默认 system prompt 调优：需求前置判断、跨模块拆解与反模式识别
+
+- **日期**：2026-05-21
+- **现象**：复杂或模糊需求下，agent 可能直接进入实现，缺少对关键业务规则、跨模块影响和高风险反模式的前置判断；如果单纯加强“主动澄清”，又容易让简单任务被过度追问。
+- **解决**：在 [`src/mybot/app/prompt.py`](../src/mybot/app/prompt.py) 的默认 system prompt 中新增 `Requirement triage before implementation`，要求 agent 在实现前判断需求是否清晰、是否跨模块、是否存在风险：简单低风险任务直接做，关键歧义最多追问 3 个问题，跨模块需求先拆解，高风险或反模式需求先指出风险并给出替代方案。同时将原 `If the request is ambiguous` 融合为 `Ambiguity handling`，保留“不要默认追问”和“短 bug report 先查代码证据”的约束，避免重复和过度澄清。
+- **相关文件**：[`src/mybot/app/prompt.py`](../src/mybot/app/prompt.py)、[`tests/unit/test_config.py`](../tests/unit/test_config.py)
+
+---
+
 ### 模板（复制后填写）
 
 - **日期**：
