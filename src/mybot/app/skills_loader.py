@@ -171,12 +171,10 @@ def build_skills_summary(workdir: Path) -> str:
 
 
 def sync_bundled_into_user_skills(user_skills_root: Path) -> None:
-    """Copy bundled skills into the user skill root only when it has no valid skills."""
+    """Copy missing bundled skills into the user skill root without overwriting."""
     if not BUNDLED_SKILLS_DIR.is_dir():
         return
     user_skills_root = user_skills_root.resolve()
-    if _scan_skill_dirs(user_skills_root):
-        return
     user_skills_root.mkdir(parents=True, exist_ok=True)
     for src in sorted(BUNDLED_SKILLS_DIR.iterdir(), key=lambda x: x.name.lower()):
         if not src.is_dir() or not (src / SKILL_FILENAME).is_file():

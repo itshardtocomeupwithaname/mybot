@@ -370,11 +370,11 @@ def test_system_prompt_mentions_agent_md_on_demand_and_includes_user_profile_and
     assert "Answer from the `list_tools` result" in system_prompt_text
     assert "call `list_tools` first" in system_prompt_text
     assert "Do not claim tools from other environments or generic assistant capabilities" in system_prompt_text
-    assert "Requirement triage before implementation" in system_prompt_text
-    assert "ask up to 3 focused clarification questions" in system_prompt_text
-    assert "client-controlled server state" in system_prompt_text
+    assert "Coding skill trigger" in system_prompt_text
+    assert "If `coding-flow` is available" in system_prompt_text
+    assert "Coding-flow precedence" in system_prompt_text
     assert "Ambiguity handling" in system_prompt_text
-    assert "do not ask clarification questions by default" in system_prompt_text
+    assert "obey its Clarify gate" in system_prompt_text
     assert "| Tool | Role |" not in system_prompt_text
     assert "read_user_profile" in system_prompt_text
     assert "update_user_profile" in system_prompt_text
@@ -384,6 +384,9 @@ def test_system_prompt_mentions_agent_md_on_demand_and_includes_user_profile_and
     assert "When a task may benefit from a skill" in system_prompt_text
     assert "call `list_skills` before proceeding" in system_prompt_text
     assert "call `read_skill` with the skill name" in system_prompt_text
+    assert "repository-aware coding tasks" in system_prompt_text
+    assert "if `coding-flow` is available" in system_prompt_text
+    assert "workflow and Clarify gate override generic coding guidance" in system_prompt_text
     assert "project skills first, then user skills" in system_prompt_text
     assert "install a skill without specifying scope" in system_prompt_text
     assert "`~/.mybot/skills`" in system_prompt_text

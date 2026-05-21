@@ -56,7 +56,7 @@ def test_sync_bundled_into_user_skills_copies_when_no_valid_user_skills(tmp_path
     assert (user_root / "demo" / "SKILL.md").read_text(encoding="utf-8") == "Bundled\n"
 
 
-def test_sync_bundled_into_user_skills_skips_when_user_has_valid_skill(tmp_path: Path, monkeypatch):
+def test_sync_bundled_into_user_skills_fills_missing_when_user_has_valid_skill(tmp_path: Path, monkeypatch):
     bundled_root = tmp_path / "bundled"
     bundled_skill = bundled_root / "bundled-demo"
     bundled_skill.mkdir(parents=True)
@@ -70,8 +70,25 @@ def test_sync_bundled_into_user_skills_skips_when_user_has_valid_skill(tmp_path:
 
     skills_loader.sync_bundled_into_user_skills(user_root)
 
-    assert not (user_root / "bundled-demo").exists()
+    assert (user_root / "bundled-demo" / "SKILL.md").read_text(encoding="utf-8") == "Bundled\n"
     assert (user_skill / "SKILL.md").read_text(encoding="utf-8") == "Custom\n"
+
+
+def test_sync_bundled_into_user_skills_does_not_overwrite_existing_same_name(tmp_path: Path, monkeypatch):
+    bundled_root = tmp_path / "bundled"
+    bundled_skill = bundled_root / "demo"
+    bundled_skill.mkdir(parents=True)
+    (bundled_skill / "SKILL.md").write_text("Bundled\n", encoding="utf-8")
+    monkeypatch.setattr(skills_loader, "BUNDLED_SKILLS_DIR", bundled_root)
+
+    user_root = tmp_path / "user-skills"
+    user_skill = user_root / "demo"
+    user_skill.mkdir(parents=True)
+    (user_skill / "SKILL.md").write_text("User custom\n", encoding="utf-8")
+
+    skills_loader.sync_bundled_into_user_skills(user_root)
+
+    assert (user_skill / "SKILL.md").read_text(encoding="utf-8") == "User custom\n"
 
 
 def test_sync_bundled_into_user_skills_copies_when_only_invalid_dirs_exist(tmp_path: Path, monkeypatch):
@@ -87,3 +104,29 @@ def test_sync_bundled_into_user_skills_copies_when_only_invalid_dirs_exist(tmp_p
     skills_loader.sync_bundled_into_user_skills(user_root)
 
     assert (user_root / "demo" / "SKILL.md").is_file()
+
+
+def test_bundled_coding_flow_skill_exists():
+    skill_path = skills_loader.BUNDLED_SKILLS_DIR / "coding-flow" / "SKILL.md"
+
+    assert skill_path.is_file()
+    text = skill_path.read_text(encoding="utf-8")
+    assert "name: coding-flow" in text
+    assert "Triage" in text
+    assert "Clarify" in text
+    assert "Plan" in text
+    assert "Locate" in text
+    assert "Implement" in text
+    assert "Verify" in text
+    assert "Submit" in text
+
+
+def test_sync_bundled_into_workspace_includes_coding_flow(tmp_path: Path):
+    workdir = tmp_path / "workspace"
+    workdir.mkdir()
+
+    skills_loader.sync_bundled_into_workspace(workdir)
+
+    copied = workdir / "skills" / "coding-flow" / "SKILL.md"
+    assert copied.is_file()
+    assert "Coding Flow" in copied.read_text(encoding="utf-8")
