@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from mybot.tools.filesystem import run_read, run_replace_in_file, run_write
@@ -39,6 +40,39 @@ def test_run_read_rejects_offset_beyond_end(tmp_workdir: Path):
     result = run_read("notes/test.txt", tmp_workdir, offset=5)
 
     assert result == "Error: offset 5 is beyond end of file (2 lines)"
+
+
+def test_run_read_outside_workdir_requires_approval(tmp_workdir: Path, tmp_path: Path):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+
+    result = run_read(str(outside), tmp_workdir)
+    payload = json.loads(result)
+
+    assert payload["kind"] == "file_read.authorization_required"
+    assert payload["path"] == str(outside)
+    assert payload["workdir"] == str(tmp_workdir)
+
+
+def test_run_read_outside_workdir_with_approval_override(tmp_workdir: Path, tmp_path: Path):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("line1\nline2", encoding="utf-8")
+
+    result = run_read(str(outside), tmp_workdir, approval_override=True)
+
+    assert f"File: {outside}" in result
+    assert "1: line1" in result
+    assert "2: line2" in result
+
+
+def test_run_read_relative_escape_with_approval_resolves_from_workdir(tmp_workdir: Path, tmp_path: Path):
+    outside = tmp_workdir.parent / "outside.txt"
+    outside.write_text("outside", encoding="utf-8")
+
+    result = run_read("../outside.txt", tmp_workdir, approval_override=True)
+
+    assert "File: ../outside.txt" in result
+    assert "1: outside" in result
 
 
 def test_run_replace_in_file_requires_single_match_by_default(tmp_workdir: Path):

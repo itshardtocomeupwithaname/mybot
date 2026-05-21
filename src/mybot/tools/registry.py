@@ -79,7 +79,12 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
     user_root = global_state_dir()
     return {
         "bash": make(run_bash, positional=("command",), defaults={"background": False, "name": None}, workdir_position="last"),
-        "read_file": make(run_read, positional=("path",), defaults={"limit": None, "offset": 1, "show_line_numbers": True}, workdir_position="last"),
+        "read_file": make(
+            run_read,
+            positional=("path",),
+            defaults={"limit": None, "offset": 1, "show_line_numbers": True, "approval_override": False},
+            workdir_position="last",
+        ),
         "write_file": make(run_write, positional=("path", "content"), workdir_position="last"),
         "replace_in_file": make(
             run_replace_in_file,

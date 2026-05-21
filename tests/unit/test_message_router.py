@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from mybot.app import config
 from mybot.runtime.bash_approval import PENDING_BASH_APPROVAL_KEY
+from mybot.runtime.file_approval import PENDING_FILE_READ_APPROVAL_KEY
 from mybot.runtime.agent import ToolEvent
 from mybot.runtime.message_router import (
     MessageRouter,
@@ -301,6 +302,103 @@ def test_router_pending_bash_approval_requires_explicit_reply(settings, tmp_stat
 
     assert "待审批的 bash 命令" in (reply.text or "")
     assert PENDING_BASH_APPROVAL_KEY in manager.get_or_create("qq:private:user-1").metadata
+
+
+def test_router_pending_file_read_approval_executes_on_approve(settings, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
+    session = manager.get_or_create("qq:private:user-1")
+    session.metadata[PENDING_FILE_READ_APPROVAL_KEY] = {
+        "path": "C:/tmp/outside.log",
+        "workdir": "D:/repo",
+        "limit": 5,
+        "offset": 2,
+        "show_line_numbers": True,
+        "tool_use_id": "tool-1",
+    }
+
+    def fake_run_agent(session, **_kwargs):
+        session.messages.append(
+            {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "日志已读取，服务启动正常。"}],
+            }
+        )
+
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=manager,
+        tool_handlers={
+            "read_file": lambda **kwargs: f"approved:{kwargs['path']}:{kwargs.get('approval_override')}:{kwargs.get('offset')}"
+        },
+        tools=[],
+        allowed_users={"user-1"},
+        run_agent=fake_run_agent,
+    )
+
+    reply = router.handle_message(IncomingMessage("qq", "conv-1", "user-1", "批准"))
+
+    session = manager.get_or_create("qq:private:user-1")
+
+    assert reply.text == "日志已读取，服务启动正常。"
+    assert PENDING_FILE_READ_APPROVAL_KEY not in session.metadata
+    assert session.messages[-3]["content"][0]["type"] == "tool_result"
+    assert session.messages[-3]["content"][0]["tool_use_id"] == "tool-1"
+    assert session.messages[-3]["content"][0]["content"] == "approved:C:/tmp/outside.log:True:2"
+    assert "outside-workspace file read" in session.messages[-2]["content"]
+    assert session.messages[-1]["role"] == "assistant"
+
+
+def test_router_pending_file_read_approval_rejects_on_cancel(settings, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
+    session = manager.get_or_create("qq:private:user-1")
+    session.metadata[PENDING_FILE_READ_APPROVAL_KEY] = {
+        "path": "C:/tmp/outside.log",
+        "workdir": "D:/repo",
+        "limit": None,
+        "offset": 1,
+        "show_line_numbers": True,
+        "tool_use_id": "tool-1",
+    }
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=manager,
+        tool_handlers={},
+        tools=[],
+        allowed_users={"user-1"},
+    )
+
+    reply = router.handle_message(IncomingMessage("qq", "conv-1", "user-1", "拒绝"))
+
+    assert reply.text == "已取消读取该文件。"
+    assert PENDING_FILE_READ_APPROVAL_KEY not in manager.get_or_create("qq:private:user-1").metadata
+
+
+def test_router_pending_file_read_approval_requires_explicit_reply(settings, tmp_state_dir):
+    manager = SessionManager(tmp_state_dir)
+    session = manager.get_or_create("qq:private:user-1")
+    session.metadata[PENDING_FILE_READ_APPROVAL_KEY] = {
+        "path": "C:/tmp/outside.log",
+        "workdir": "D:/repo",
+        "limit": None,
+        "offset": 1,
+        "show_line_numbers": True,
+        "tool_use_id": "tool-1",
+    }
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=manager,
+        tool_handlers={},
+        tools=[],
+        allowed_users={"user-1"},
+    )
+
+    reply = router.handle_message(IncomingMessage("qq", "conv-1", "user-1", "继续说别的"))
+
+    assert "待审批的文件读取请求" in (reply.text or "")
+    assert PENDING_FILE_READ_APPROVAL_KEY in manager.get_or_create("qq:private:user-1").metadata
 
 
 def test_router_remote_help_status_and_mcp_commands_do_not_run_agent(settings, tmp_state_dir):

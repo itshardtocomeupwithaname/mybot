@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from mybot.tools.paths import safe_path
@@ -8,15 +9,38 @@ _DEFAULT_READ_LIMIT = 2000
 _MAX_TEXT_CHARS = 50000
 
 
+def _resolve_requested_path(path: str, workdir: Path) -> Path:
+    requested = Path(path).expanduser()
+    if requested.is_absolute():
+        return requested.resolve()
+    return (workdir / requested).resolve()
+
+
 def run_read(
     path: str,
     workdir: Path,
     limit: int | None = None,
     offset: int = 1,
     show_line_numbers: bool = True,
+    approval_override: bool = False,
 ) -> str:
     try:
-        fp = safe_path(path, workdir)
+        try:
+            fp = safe_path(path, workdir)
+        except ValueError:
+            if not approval_override:
+                return json.dumps(
+                    {
+                        "kind": "file_read.authorization_required",
+                        "path": path,
+                        "workdir": str(workdir),
+                        "limit": limit,
+                        "offset": offset,
+                        "show_line_numbers": show_line_numbers,
+                    },
+                    ensure_ascii=False,
+                )
+            fp = _resolve_requested_path(path, workdir)
         lines = fp.read_text(encoding="utf-8").splitlines()
         total = len(lines)
         start = max(1, offset)

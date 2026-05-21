@@ -15,6 +15,11 @@ from mybot.runtime.bash_approval import (
     is_approval_reply,
     is_rejection_reply,
 )
+from mybot.runtime.file_approval import (
+    PENDING_FILE_READ_APPROVAL_KEY,
+    build_approval_continuation_text as build_file_read_approval_continuation_text,
+    format_pending_approval_reminder as format_pending_file_read_approval_reminder,
+)
 from mybot.app.config import Settings
 from mybot.app.prompt import system_prompt
 from mybot.llm.adapter import LLMClient
@@ -150,6 +155,10 @@ class MessageRouter:
             return ReplyPayload(text="")
         key = session_key or make_session_key(incoming)
         session = self._session_manager.get_or_create(key)
+        pending_reply = self._handle_pending_file_read_approval(session, text)
+        if pending_reply is not None:
+            self._session_manager.save(session)
+            return pending_reply
         pending_reply = self._handle_pending_bash_approval(session, text)
         if pending_reply is not None:
             self._session_manager.save(session)
@@ -276,6 +285,86 @@ class MessageRouter:
             session.messages.append({"role": "assistant", "content": [{"type": "text", "text": reply_text}], "model": model_ref_from_settings(self._settings).to_dict()})
             return ReplyPayload(text=reply_text)
         reply_text = format_pending_approval_reminder(pending)
+        session.messages.append({"role": "user", "content": text, "model": model_ref_from_settings(self._settings).to_dict()})
+        session.messages.append({"role": "assistant", "content": [{"type": "text", "text": reply_text}], "model": model_ref_from_settings(self._settings).to_dict()})
+        return ReplyPayload(text=reply_text)
+
+    def _handle_pending_file_read_approval(self, session: Session, text: str) -> ReplyPayload | None:
+        pending = session.metadata.get(PENDING_FILE_READ_APPROVAL_KEY)
+        if not isinstance(pending, dict):
+            return None
+        if is_approval_reply(text):
+            session.messages.append({"role": "user", "content": text, "model": model_ref_from_settings(self._settings).to_dict()})
+            handler = self._tool_handlers.get("read_file")
+            if handler is None:
+                session.metadata.pop(PENDING_FILE_READ_APPROVAL_KEY, None)
+                reply_text = "无法读取待审批文件：read_file 工具不可用。"
+                session.messages.append({"role": "assistant", "content": [{"type": "text", "text": reply_text}], "model": model_ref_from_settings(self._settings).to_dict()})
+                return ReplyPayload(text=reply_text)
+            output = handler(
+                path=str(pending.get("path") or ""),
+                limit=pending.get("limit"),
+                offset=int(pending.get("offset") or 1),
+                show_line_numbers=bool(pending.get("show_line_numbers", True)),
+                approval_override=True,
+            )
+            session.metadata.pop(PENDING_FILE_READ_APPROVAL_KEY, None)
+            tool_use_id = str(pending.get("tool_use_id") or "")
+            if tool_use_id:
+                session.messages.append(
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": tool_use_id,
+                                "content": str(output),
+                            }
+                        ],
+                        "model": model_ref_from_settings(self._settings).to_dict(),
+                    }
+                )
+            continuation_text = build_file_read_approval_continuation_text(pending, str(output))
+            session.messages.append(
+                {
+                    "role": "user",
+                    "content": continuation_text,
+                    "model": model_ref_from_settings(self._settings).to_dict(),
+                }
+            )
+            start_index = len(session.messages)
+            system = system_prompt(self._settings, mcp_tools=self._mcp_tools)
+            tracker = self._tracker_factory() if self._tracker_factory is not None else None
+            self._run_agent(
+                session,
+                settings=self._settings,
+                client=self._client,
+                system=system,
+                tool_handlers=self._tool_handlers,
+                tools=self._tools,
+                console=None,
+                tracker=tracker,
+                tool_event_callback=None,
+            )
+            reply_text = extract_last_assistant_text(session)
+            image_paths, total_images = extract_screenshot_paths(
+                session.messages[start_index:],
+                workdir=self._settings.workdir,
+                max_images=self._max_reply_images,
+            )
+            if total_images > len(image_paths):
+                reply_text = (
+                    reply_text.rstrip()
+                    + f"\n\n本轮生成了 {total_images} 张截图，已发送前 {len(image_paths)} 张，其余保存在本地工作区。"
+                )
+            return ReplyPayload(text=reply_text, image_paths=tuple(image_paths))
+        if is_rejection_reply(text):
+            session.messages.append({"role": "user", "content": text, "model": model_ref_from_settings(self._settings).to_dict()})
+            session.metadata.pop(PENDING_FILE_READ_APPROVAL_KEY, None)
+            reply_text = "已取消读取该文件。"
+            session.messages.append({"role": "assistant", "content": [{"type": "text", "text": reply_text}], "model": model_ref_from_settings(self._settings).to_dict()})
+            return ReplyPayload(text=reply_text)
+        reply_text = format_pending_file_read_approval_reminder(pending)
         session.messages.append({"role": "user", "content": text, "model": model_ref_from_settings(self._settings).to_dict()})
         session.messages.append({"role": "assistant", "content": [{"type": "text", "text": reply_text}], "model": model_ref_from_settings(self._settings).to_dict()})
         return ReplyPayload(text=reply_text)

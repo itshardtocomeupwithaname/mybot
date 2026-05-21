@@ -17,12 +17,18 @@ from mybot.llm.adapter import LLMClient, LLMResponse
 from mybot.llm.model_ref import model_ref_from_settings
 from mybot.runtime.bash_approval import (
     PENDING_BASH_APPROVAL_KEY,
-    format_approval_request_text,
     format_blocked_text,
+    format_approval_request_text as format_bash_approval_request_text,
     parse_bash_tool_payload,
     pending_approval_from_payload,
 )
 from mybot.runtime.agent_context import _ensure_context_under_threshold, _truncate_tool_result
+from mybot.runtime.file_approval import (
+    PENDING_FILE_READ_APPROVAL_KEY,
+    format_approval_request_text as format_file_read_approval_request_text,
+    parse_file_read_tool_payload,
+    pending_approval_from_payload as pending_file_read_approval_from_payload,
+)
 from mybot.runtime.tool_ui import render_tool_finish, render_tool_start
 from mybot.sessions import Session
 from mybot.tools.definitions import ToolHandlers
@@ -102,10 +108,20 @@ def _execute_tool_blocks(
             try:
                 if handler:
                     output = handler(**block.input)
-                    payload = parse_bash_tool_payload(output) if block.name == "bash" else None
-                    if payload is not None:
+                    bash_payload = parse_bash_tool_payload(output) if block.name == "bash" else None
+                    file_payload = parse_file_read_tool_payload(output) if block.name == "read_file" else None
+                    if bash_payload is not None:
                         output, status, error_message, stop_agent, assistant_text = _handle_bash_payload(
-                            payload=payload,
+                            payload=bash_payload,
+                            tool_use_id=block.id,
+                            tool_input=tool_input,
+                            handler=handler,
+                            console=console,
+                            session=session,
+                        )
+                    elif file_payload is not None:
+                        output, status, error_message, stop_agent, assistant_text = _handle_file_read_payload(
+                            payload=file_payload,
                             tool_use_id=block.id,
                             tool_input=tool_input,
                             handler=handler,
@@ -215,7 +231,33 @@ def _handle_bash_payload(
             return declined, "success", None, False, None
         payload = {**payload, "tool_use_id": tool_use_id}
         session.metadata[PENDING_BASH_APPROVAL_KEY] = pending_approval_from_payload(payload)
-        text = format_approval_request_text(payload)
+        text = format_bash_approval_request_text(payload)
         return text, "success", None, True, text
     text = format_blocked_text(payload)
     return text, "error", text, False, None
+
+
+def _handle_file_read_payload(
+    *,
+    payload: dict[str, Any],
+    tool_use_id: str,
+    tool_input: dict[str, Any],
+    handler: Callable[..., str],
+    console: Console | None,
+    session: Session,
+) -> tuple[str, str, str | None, bool, str | None]:
+    if console is not None:
+        approved = Confirm.ask(
+            "[bold]该文件在工作区之外，是否授权读取一次？[/]",
+            default=False,
+        )
+        if approved:
+            approved_input = {**tool_input, "approval_override": True}
+            approved_output = handler(**approved_input)
+            return approved_output, "success", None, False, None
+        declined = "User declined outside-workspace file read"
+        return declined, "success", None, False, None
+    payload = {**payload, "tool_use_id": tool_use_id}
+    session.metadata[PENDING_FILE_READ_APPROVAL_KEY] = pending_file_read_approval_from_payload(payload)
+    text = format_file_read_approval_request_text(payload)
+    return text, "success", None, True, text

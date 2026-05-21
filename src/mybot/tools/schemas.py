@@ -46,6 +46,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "read_file",
         "description": (
             "Read a file with optional line window and line numbers. By default this returns up to 2000 lines. "
+            "Files inside the current workspace are read directly; outside-workspace paths require explicit user approval before reading. "
             "If the output says End of file, do not reread the same range; use the previous result and proceed. "
             "Use a larger offset only when the output says more lines are not shown. Avoid tiny repeated slices."
         ),

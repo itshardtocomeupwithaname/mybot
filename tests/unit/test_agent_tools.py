@@ -4,6 +4,7 @@ from pathlib import Path
 
 from mybot.llm.adapter import LLMResponse, ToolUseBlock, TokenUsage
 from mybot.runtime.agent_tools import _execute_tool_blocks
+from mybot.runtime.file_approval import PENDING_FILE_READ_APPROVAL_KEY
 from mybot.sessions import Session
 
 
@@ -91,3 +92,29 @@ def test_execute_tool_blocks_blocked_bash_does_not_stop_agent(settings, tmp_work
     content = session.messages[-1]["content"][0]["content"]
     assert "已拒绝执行该命令" in content
     assert "format C:" in content
+
+
+def test_execute_tool_blocks_file_read_approval_stops_remote_agent(settings, tmp_workdir):
+    session = Session.empty("remote:test")
+    response = _tool_response("tool-1", "read_file", {"path": "C:/tmp/outside.log"})
+
+    def read_handler(**kwargs):
+        return '{"kind":"file_read.authorization_required","path":"C:/tmp/outside.log","workdir":"D:/repo","limit":null,"offset":1,"show_line_numbers":true}'
+
+    result = _execute_tool_blocks(
+        response=response,
+        session=session,
+        settings=settings,
+        client=None,
+        system="",
+        tools=[],
+        tool_handlers={"read_file": read_handler},
+        history_path=Path(tmp_workdir) / "history.md",
+        console=None,
+        tool_event_callback=None,
+    )
+
+    assert result.stop_agent is True
+    assert "需要你的授权" in (result.assistant_text or "")
+    assert session.metadata[PENDING_FILE_READ_APPROVAL_KEY]["path"] == "C:/tmp/outside.log"
+    assert session.metadata[PENDING_FILE_READ_APPROVAL_KEY]["tool_use_id"] == "tool-1"
