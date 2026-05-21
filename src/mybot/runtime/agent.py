@@ -78,6 +78,8 @@ def agent_loop(
 
         if tracker is not None:
             tracker.add(response.usage)
+        assistant_msg = None
+        assistant_msg_index: int | None = None
         if response.content:
             empty_response_retries = 0
             assistant_msg = {
@@ -87,6 +89,7 @@ def agent_loop(
             }
             if response.provider_metadata:
                 assistant_msg["provider_metadata"] = response.provider_metadata
+            assistant_msg_index = len(messages)
             messages.append(assistant_msg)
         elif not interrupted:
             if empty_response_retries < _EMPTY_ASSISTANT_RETRY_LIMIT:
@@ -109,18 +112,28 @@ def agent_loop(
             else:
                 print()
 
-        tool_result = _execute_tool_blocks(
-            response=response,
-            session=session,
-            settings=settings,
-            client=client,
-            system=system,
-            tools=tools,
-            tool_handlers=tool_handlers,
-            history_path=history_path,
-            console=console,
-            tool_event_callback=tool_event_callback,
-        )
+        try:
+            tool_result = _execute_tool_blocks(
+                response=response,
+                session=session,
+                settings=settings,
+                client=client,
+                system=system,
+                tools=tools,
+                tool_handlers=tool_handlers,
+                history_path=history_path,
+                console=console,
+                tool_event_callback=tool_event_callback,
+            )
+        except BaseException:
+            if (
+                assistant_msg is not None
+                and assistant_msg_index is not None
+                and len(messages) == assistant_msg_index + 1
+                and messages[assistant_msg_index] is assistant_msg
+            ):
+                messages.pop()
+            raise
         if tool_result.stop_agent:
             session.messages.append(
                 {

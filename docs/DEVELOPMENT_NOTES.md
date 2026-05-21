@@ -575,6 +575,18 @@
 
 ---
 
+### `Ctrl+C` 打断工具调用后，DeepSeek/OpenAI 后续请求报未配对 `tool_calls`
+
+- **日期**：2026-05-22
+- **现象**：使用 DeepSeek 等 OpenAI-compatible 模型时，如果在一轮工具调用附近按 **`Ctrl+C`** 中断，后续同一会话再次请求可能直接失败，报错类似：`An assistant message with 'tool_calls' must be followed by tool messages responding to each 'tool_call_id'`。同一轮还可能先出现 `provider returned empty assistant response`。
+- **背景**：agent 收到模型返回的 `tool_use` 后，会先把 assistant 消息追加进 `session.messages`，再执行工具并追加对应的 `tool_result`。CLI 外层 `finally` 会保存当前 session。
+- **原因**：如果中断发生在 assistant `tool_use` 已追加、但 `_execute_tool_blocks(...)` 尚未成功追加 `tool_result` 之间，会话历史就会残留一条未配对的工具调用。下一次请求时，OpenAI 适配层会把这条 `tool_use` 转成 assistant `tool_calls`，但后面没有紧跟对应 `role=tool` 消息，因此 OpenAI-compatible API 按协议返回 400。
+- **解决**：在 [`runtime/agent.py`](../src/mybot/runtime/agent.py) 中记录本轮 assistant 消息的追加位置；若工具执行阶段抛出 `KeyboardInterrupt` 或其他 `BaseException`，且这条 assistant 消息仍是最后一条，就回滚删除它，再继续抛出中断/异常。这样保存 session 时不会落盘半截 `tool_use` 历史。
+- **相关文件**：[`src/mybot/runtime/agent.py`](../src/mybot/runtime/agent.py)、[`tests/behavior/test_agent_basic_reply.py`](../tests/behavior/test_agent_basic_reply.py)
+- **验证结果**：新增行为测试模拟工具执行中 `KeyboardInterrupt`，确认 session 不残留 assistant `tool_use`；`pytest tests/behavior/test_agent_basic_reply.py tests/unit/test_llm_openai_usage.py tests/unit/test_session.py` 通过（25 passed）。
+
+---
+
 ### 模板（复制后填写）
 
 - **日期**：
