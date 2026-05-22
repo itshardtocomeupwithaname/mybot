@@ -15,6 +15,7 @@ Before repository exploration, planning, or editing, decide the task type and th
 
 - Simple, clear, low-risk coding tasks use the lightweight path.
 - Ambiguous, risky, cross-module, user-facing, or delivery-oriented tasks use the full path.
+- If the user asks to commit, push, create a PR/MR, or report delivery status, choose the delivery path immediately. Do not choose lightweight or full for delivery-only tasks.
 - If key business or technical rules are missing, stop at Clarify and ask up to 3 focused questions.
 - Implementation alone is not completion. A completed coding task must end with the required final report format for the selected workflow path.
 
@@ -26,12 +27,41 @@ Before the final response, read `references/final-report-templates.md` with `rea
 
 - lightweight path: Lightweight Final Report
 - full path: Full Final Report
+- delivery path: Delivery Final Report
 
 If the task stops at Clarify, use the Clarify Stop Template from `references/final-report-templates.md`.
+
+For commit, push, or PR/MR-only tasks, Delivery Final Report is mandatory even if the previous code implementation used the lightweight or full path.
+
+For delivery-only tasks, the final response MUST start with `## 1. Delivery Summary`. If it does not, the workflow is incomplete.
 
 Progress updates may be brief and informal, but the final response MUST use the selected template. Informal summaries such as `Done`, `Changed files`, `What changed`, `改动内容`, or `验证` are not valid final reports.
 
 ## Workflow Paths
+
+### Delivery Path
+
+Use when code changes already exist and the user asks to commit, push, create a PR/MR, or report delivery status.
+
+Examples:
+
+- `帮我提交`
+- `提交 PR`
+- `push 新增 pr`
+- `创建 PR`
+- `发起合并请求`
+
+Steps:
+
+1. Inspect git status, current branch, remotes, and recent commits.
+2. Identify intended files or commits and exclude unrelated worktree changes.
+3. If creating a PR/MR, establish PR scope before push or PR/MR creation: base, head, included commits, unrelated commits, files included, and files excluded.
+4. Commit only intended changes when needed.
+5. Push the head branch when needed.
+6. Create PR/MR only with authenticated CLI/API tooling that returns a PR/MR URL.
+7. Read `references/final-report-templates.md` and use Delivery Final Report.
+
+Final response rule: Delivery tasks MUST use Delivery Final Report. Do not use Lightweight Final Report or Full Final Report for commit, push, or PR/MR-only tasks.
 
 ### Lightweight Path
 
@@ -90,7 +120,7 @@ Output or keep track of:
 ```json
 {
   "taskType": "simple | inspect | bug_fix | product_feature | refactor | test_heavy | delivery",
-  "workflowPath": "lightweight | full",
+  "workflowPath": "lightweight | full | delivery",
   "riskLevel": "low | medium | high",
   "reason": "why this path is appropriate"
 }
@@ -266,12 +296,48 @@ Before creating or pushing a PR branch:
 - check whether the current branch contains unrelated commits not in the target base
 - if unrelated commits would be included in the PR, warn the user and either create the PR branch from the target base with only intended changes, or ask how to proceed
 
+Before creating a PR/MR, establish PR scope:
+
+- Base branch
+- Head branch
+- Included commits, from `base..head`
+- Whether unrelated commits are included
+- Files included in the PR/MR
+- Files excluded from the PR/MR
+
+If base, head, or included commits cannot be determined, do not create the PR/MR. Report the blocker. Do not write `checked` only; list commit hashes and subjects, or write `none` with an explanation.
+
+Before running any PR/MR creation command, send a brief progress update named `PR Scope Gate` containing:
+
+- Base:
+- Head:
+- Included commits:
+- Unrelated commits included:
+- Files included:
+- Files excluded:
+
+Only after this progress update may you run the PR/MR creation command. Run this final PR scope check after the intended commit exists and before `git push`, `gh pr create`, or equivalent PR/MR creation API calls.
+
+Included commits must be computed from the same base/head pair that will be used for PR/MR creation. Do not compute against `origin/master` and then create the PR/MR against `dev`.
+
+For Git remotes, prefer equivalent commands such as:
+
+- `git status --short --branch`
+- `git remote -v`
+- `git branch --show-current`
+- `git fetch origin`
+- `git symbolic-ref refs/remotes/origin/HEAD` or provider default branch lookup
+- `git log --oneline <base>..HEAD`
+- `git diff --stat <base>...HEAD`
+
 For PR creation, first identify the remote provider and authenticated tooling:
 
 - GitHub: prefer `gh pr create`; verify `gh auth status` first
 - Gitee, GitLab, or unknown providers: use configured API/CLI tooling when available; otherwise push the branch and provide a manual PR/MR creation URL
 - do not claim a PR/MR was created unless a CLI or API returns a PR/MR URL
 - opening a browser PR/MR page is not PR/MR creation
+
+Provider APIs/CLIs are allowed for PR/MR creation after the branch is already pushed. If normal `git push` fails due to network, TLS, authentication, or permission issues, do not synthesize remote commits, trees, branches, refs, or PRs through provider APIs unless the user explicitly approves this fallback after seeing the risk. Explain that API-created remote commits may have different SHAs from local commits and may bypass normal git transport behavior.
 
 Submit / PR Preparation is mandatory for every completed coding task, even when the user did not ask to commit or open a PR. If there are unrelated or pre-existing worktree changes, explicitly list them under files to exclude. Include:
 

@@ -121,26 +121,44 @@ Use exactly these headings for completed full workflow code-changing tasks.
 
 Use for commit, push, or PR-only tasks after the code changes already exist.
 
+Delivery-only final responses must start with `## 1. Delivery Summary`.
+
+Do not use Lightweight Final Report, Full Final Report, or informal summaries for delivery-only tasks.
+
+Do not write `checked` only for PR scope. List commit hashes and subjects, or write `none` with an explanation.
+
+Included commits must list commit hash and subject, for example `39044bc Show article last edited time`. Do not write only `checked`, `yes`, or `done`.
+
 ```markdown
 ## 1. Delivery Summary
 
+- Task:
 - Commit:
 - Branch:
 - Remote:
 - Pushed:
 
-## 2. PR Status
+## 2. PR Scope
+
+- Base:
+- Head:
+- Included commits:
+- Unrelated commits included:
+- Files included:
+- Files excluded:
+
+## 3. PR Status
 
 - Created:
 - URL:
-- Base:
-- Head:
+- Tooling:
+- Blocker:
 
-## 3. Verification / Checks
+## 4. Verification / Checks
 
 - `command`: passed | failed due to this change | failed due to existing/environment issue | unavailable because the project has no such command | replaced by targeted verification; notes
 
-## 4. Blockers / Manual Steps
+## 5. Blockers / Manual Steps
 
 -
 ```
@@ -185,8 +203,10 @@ Before the final response, verify:
 
 - The selected template matches the workflow path.
 - All required headings are present and in order.
+- Delivery tasks use Delivery Final Report, not Lightweight Final Report or Full Final Report.
 - Task type, workflow path, clarity, assumptions, and risks are stated.
 - Target files/modules include reasons and actions.
 - Implementation summary includes only actual changes.
 - Every verification result uses an allowed result label.
 - Submit / PR Preparation includes files to include, files to exclude, commit message, PR title, and PR body.
+- Delivery Final Report includes base, head, included commits, unrelated commits, files included, and files excluded when a PR/MR is involved.

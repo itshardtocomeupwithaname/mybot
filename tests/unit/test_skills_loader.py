@@ -130,7 +130,20 @@ def test_bundled_coding_flow_requires_final_report_sections():
     assert "Implementation alone is not completion" in text
     assert "references/final-report-templates.md" in text
     assert "Submit / PR Preparation is mandatory" in text
+    assert "choose the delivery path immediately" in text
+    assert "final response MUST start with `## 1. Delivery Summary`" in text
     assert "Delivery Final Report" in text
+    assert "Delivery Path" in text
+    assert '"workflowPath": "lightweight | full | delivery"' in text
+    assert "Delivery tasks MUST use Delivery Final Report" in text
+    assert "Before creating a PR/MR, establish PR scope" in text
+    assert "PR Scope Gate" in text
+    assert "Only after this progress update" in text
+    assert "same base/head pair" in text
+    assert "Included commits, from `base..head`" in text
+    assert "Do not write `checked` only" in text
+    assert "do not synthesize remote commits" in text
+    assert "different SHAs from local commits" in text
     assert "gh pr create" in text
     assert "target base branch" in text
     assert "opening a browser PR/MR page is not PR/MR creation" in text
@@ -140,6 +153,16 @@ def test_bundled_coding_flow_requires_final_report_sections():
     assert "Lightweight Final Report" in templates
     assert "Full Final Report" in templates
     assert "Delivery Final Report" in templates
+    assert "Delivery-only final responses must start" in templates
+    assert "Do not use Lightweight Final Report" in templates
+    assert "Included commits must list commit hash and subject" in templates
+    assert "## 2. PR Scope" in templates
+    assert "- Base:" in templates
+    assert "- Head:" in templates
+    assert "- Included commits:" in templates
+    assert "- Unrelated commits included:" in templates
+    assert "- Files included:" in templates
+    assert "- Files excluded:" in templates
     assert "Clarify Stop Template" in templates
     assert "Final Self-Check" in templates
     assert "## 1. Triage / Clarify" in templates
