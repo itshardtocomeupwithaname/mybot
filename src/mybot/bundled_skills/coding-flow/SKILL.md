@@ -31,6 +31,16 @@ Use for clear, low-risk tasks with a small local scope.
 
 Keep this path concise. Do not over-ask or produce a long plan for obvious local edits.
 
+Required output sections for the lightweight path:
+
+- Triage / Clarify
+- Module Location
+- Implementation Summary
+- Verification
+- Submit / PR Preparation
+
+You may shorten the content of each section, but do not omit any of these sections.
+
 ### Full Path
 
 Use for ambiguous, cross-module, risky, user-facing, or delivery-oriented tasks.
@@ -243,6 +253,8 @@ Even when the user did not ask to commit, include submit preparation in the fina
 ## Final Report Format
 
 For lightweight tasks, keep the report concise. For full workflow tasks, include all sections with concrete file and command names.
+
+For lightweight tasks, you may shorten the content of each section, but you must still include the report through `Submit / PR Preparation`.
 
 When the task stops at Clarify because key business rules are missing, output only `Requirement Triage` and the clarification questions, then stop. Do not fabricate later sections.
 

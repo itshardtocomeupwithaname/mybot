@@ -174,7 +174,27 @@ TOOLS: list[dict[str, Any]] = [
         "name": "apply_patch",
         "description": (
             "Apply a file-oriented patch under the workspace. Use for precise code edits instead of "
-            "rewriting whole files. Supports Add File, Delete File, and Update File hunks."
+            "rewriting whole files. Supports Add File, Delete File, and Update File hunks. "
+            "Required format examples: "
+            "*** Begin Patch\n"
+            "*** Update File: path/to/file\n"
+            "@@\n"
+            "-old line\n"
+            "+new line\n"
+            "*** End Patch\n"
+            "For a new file: "
+            "*** Begin Patch\n"
+            "*** Add File: path/to/file\n"
+            "+line 1\n"
+            "+line 2\n"
+            "*** End Patch\n"
+            "For a delete: "
+            "*** Begin Patch\n"
+            "*** Delete File: path/to/file\n"
+            "*** End Patch\n"
+            "The first line must be exactly *** Begin Patch. Each file operation line must start with "
+            "*** Add File:, *** Update File:, or *** Delete File:. Update File requires a colon after File. "
+            "The last line must be exactly *** End Patch."
         ),
         "input_schema": {
             "type": "object",
