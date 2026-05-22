@@ -148,7 +148,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "read_skill",
-        "description": "Read a project or user skill resource by skill name. Use this instead of read_file for skills.",
+        "description": "Read a project or user skill resource by skill name. Use this instead of read_file for skills. Skills may reference additional resources under references/, scripts/, or assets/. After reading a skill, follow its workflow, gates, verification rules, and final output/report format for the current task.",
         "input_schema": {
             "type": "object",
             "properties": {

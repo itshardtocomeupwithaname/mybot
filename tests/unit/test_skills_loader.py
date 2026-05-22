@@ -121,6 +121,34 @@ def test_bundled_coding_flow_skill_exists():
     assert "Submit" in text
 
 
+def test_bundled_coding_flow_requires_final_report_sections():
+    skill_path = skills_loader.BUNDLED_SKILLS_DIR / "coding-flow" / "SKILL.md"
+    templates_path = skills_loader.BUNDLED_SKILLS_DIR / "coding-flow" / "references" / "final-report-templates.md"
+
+    text = skill_path.read_text(encoding="utf-8")
+    templates = templates_path.read_text(encoding="utf-8")
+    assert "Implementation alone is not completion" in text
+    assert "references/final-report-templates.md" in text
+    assert "Submit / PR Preparation is mandatory" in text
+    assert "Delivery Final Report" in text
+    assert "gh pr create" in text
+    assert "target base branch" in text
+    assert "opening a browser PR/MR page is not PR/MR creation" in text
+    assert "missing dependency" in text
+    assert "Informal summaries" in text
+    assert templates_path.is_file()
+    assert "Lightweight Final Report" in templates
+    assert "Full Final Report" in templates
+    assert "Delivery Final Report" in templates
+    assert "Clarify Stop Template" in templates
+    assert "Final Self-Check" in templates
+    assert "## 1. Triage / Clarify" in templates
+    assert "## 2. Module Location" in templates
+    assert "## 3. Implementation Summary" in templates
+    assert "## 4. Verification" in templates
+    assert "## 5. Submit / PR Preparation" in templates
+
+
 def test_sync_bundled_into_workspace_includes_coding_flow(tmp_path: Path):
     workdir = tmp_path / "workspace"
     workdir.mkdir()

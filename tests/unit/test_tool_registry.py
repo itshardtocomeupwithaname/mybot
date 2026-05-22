@@ -50,6 +50,9 @@ def test_build_tool_registry_includes_subagent_and_compact(monkeypatch, settings
     assert any(tool["name"] == "update_user_profile" for tool in tools)
     assert any(tool["name"] == "list_skills" for tool in tools)
     assert any(tool["name"] == "read_skill" for tool in tools)
+    read_skill_tool = next(tool for tool in tools if tool["name"] == "read_skill")
+    assert "additional resources" in read_skill_tool["description"]
+    assert "final output/report format" in read_skill_tool["description"]
     assert any(tool["name"] == "screenshot" for tool in tools)
     assert any(tool["name"] == "ocr_screenshot" for tool in tools)
     assert any(tool["name"] == "click_text" for tool in tools)

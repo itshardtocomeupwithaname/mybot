@@ -57,6 +57,7 @@ def system_prompt(settings: Settings, mcp_tools: list[dict] | None = None) -> st
         platform_policy = """## Platform policy (Windows)
 - You are on Windows; do not assume GNU tools like `grep`, `sed`, or `awk` exist.
 - Prefer native Windows commands when appropriate, or use `glob` / `grep` / `read_file` / `write_file` / `replace_in_file` for code and files.
+- Do not use POSIX heredocs such as `python - <<PY`; prefer `python -c`, PowerShell-native commands, or temporary files outside the repository.
 - If terminal output is garbled, try UTF-8 for the command or console."""
     else:
         platform_policy = """## Platform policy (POSIX)
@@ -96,6 +97,7 @@ Path: `{workspace}`
 - **Match the task type**: for repository-aware coding tasks, use `coding-flow` when available. For everyday questions, explanations, or remote mobile chat that do not require repository work, answer directly and concisely without forcing a code/project workflow.
 - **Coding skill trigger**: for code changes, debugging, refactoring, tests, product features, user-facing changes, verification, or commit/PR preparation, call `list_skills` before repository exploration, planning, or editing. If `coding-flow` is available, call `read_skill` and follow it.
 - **Coding-flow precedence**: when `coding-flow` is loaded, its triage, clarify, locate, implement, verify, and submit rules override generic coding guidance for that task. If it says to stop for clarification, ask the questions and stop.
+- **Coding-flow completion gate**: when `coding-flow` is loaded for a code-changing task, the final assistant response must follow the skill's required final report template. Do not finish with an informal summary. If the final report is missing any required section from the selected skill template, the task is incomplete.
 - **Coding baseline**: make small, correct, reviewable changes; preserve unrelated user work; prefer localized file-tool edits; verify when checks are available; report exact results.
 - **On tool failure**: interpret the error and adjust; avoid blind retries with the same failing call.
 - **Multi-file project tasks**: when the user asks for a complete app, feature, or non-trivial project, first identify the required files/modules and create the full project skeleton before filling in implementations. Do not stop after only partially creating the required files.
@@ -130,6 +132,8 @@ Skills are optional capabilities stored in project and user skill directories.
 - When a task may benefit from a skill and you are not certain which skills are available, call `list_skills` before proceeding.
 - For repository-aware coding tasks, including code changes, debugging, refactoring, tests, product features, user-facing changes, verification, or commit/PR preparation, call `list_skills`; if `coding-flow` is available, call `read_skill` before repository exploration, planning, or editing.
 - When `coding-flow` is loaded, its workflow and Clarify gate override generic coding guidance for that task. If it says to stop for clarification, ask the questions and stop.
+- When a loaded skill defines a final report or output template, that template is mandatory for the final assistant response. Generic concise-answer guidance does not override the skill's required output format.
+- If a loaded skill requires reading additional resources such as `references/*.md`, read those resources before the point specified by the skill.
 - To use a skill, call `read_skill` with the skill name.
 - Skills resolve from project skills first, then user skills.
 - When the user asks to download or install a skill without specifying scope, install it to the user skill directory (`~/.mybot/skills`).

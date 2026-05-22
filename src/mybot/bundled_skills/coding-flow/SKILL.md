@@ -1,6 +1,6 @@
 ---
 name: coding-flow
-description: Use for repository-aware coding tasks, including code changes, debugging, refactoring, tests, user-facing features, product requirements, verification, commit or PR preparation, and delivery reports. Guides triage, clarify, plan, locate, implement, verify, and submit with lightweight and full workflow paths.
+description: Use for repository-aware coding tasks. Requires triage, clarify, locate, implement, verify, and a mandatory final report template including Submit / PR Preparation for completed code changes.
 ---
 
 # Coding Flow
@@ -16,6 +16,20 @@ Before repository exploration, planning, or editing, decide the task type and th
 - Simple, clear, low-risk coding tasks use the lightweight path.
 - Ambiguous, risky, cross-module, user-facing, or delivery-oriented tasks use the full path.
 - If key business or technical rules are missing, stop at Clarify and ask up to 3 focused questions.
+- Implementation alone is not completion. A completed coding task must end with the required final report format for the selected workflow path.
+
+## Final Report Contract
+
+For every completed code-changing task, the final response MUST follow a final report template.
+
+Before the final response, read `references/final-report-templates.md` with `read_skill` and use the matching template:
+
+- lightweight path: Lightweight Final Report
+- full path: Full Final Report
+
+If the task stops at Clarify, use the Clarify Stop Template from `references/final-report-templates.md`.
+
+Progress updates may be brief and informal, but the final response MUST use the selected template. Informal summaries such as `Done`, `Changed files`, `What changed`, `改动内容`, or `验证` are not valid final reports.
 
 ## Workflow Paths
 
@@ -31,7 +45,7 @@ Use for clear, low-risk tasks with a small local scope.
 
 Keep this path concise. Do not over-ask or produce a long plan for obvious local edits.
 
-Required output sections for the lightweight path:
+Required final output sections for the lightweight path:
 
 - Triage / Clarify
 - Module Location
@@ -39,7 +53,7 @@ Required output sections for the lightweight path:
 - Verification
 - Submit / PR Preparation
 
-You may shorten the content of each section, but do not omit any of these sections.
+You may shorten the content of each section, but do not omit any of these sections. Use the exact Lightweight Final Report template from `references/final-report-templates.md`.
 
 ### Full Path
 
@@ -226,6 +240,8 @@ Classify every verification result as one of:
 
 Never present targeted verification as full test success. If full tests fail due to an existing environment issue, explain the blocker and run the best relevant fallback checks.
 
+If verification fails because a test/build dependency is missing, inspect the project's package or dependency files. When the missing dependency is a normal project dev dependency and installing dependencies is safe for the workspace, install it with the project's package manager and rerun the relevant verification. Report both the install command and the rerun result. If installing is not safe or requires user approval, ask before installing.
+
 Verify the behavior described by the user's request, not only a nearby proxy. When extending an existing path, confirm state branches, call arguments, insertion point, visible strings, and test setup align with surrounding patterns. Before running package scripts, confirm they exist unless already known.
 
 Use validation methods that avoid accidentally initializing external services, databases, or long-running apps unless that is the intended test. Prefer syntax checks, build commands, targeted tests, or documented project scripts over directly importing application entrypoints that may boot infrastructure.
@@ -242,7 +258,22 @@ Before commit or PR:
 - stage only intended files
 - do not revert unrelated user changes
 
-Even when the user did not ask to commit, include submit preparation in the final report for coding delivery tasks:
+For commit, push, or PR-only tasks after code changes already exist, use the Delivery Final Report template from `references/final-report-templates.md`.
+
+Before creating or pushing a PR branch:
+
+- identify the target base branch, such as `origin/main` or `origin/master`
+- check whether the current branch contains unrelated commits not in the target base
+- if unrelated commits would be included in the PR, warn the user and either create the PR branch from the target base with only intended changes, or ask how to proceed
+
+For PR creation, first identify the remote provider and authenticated tooling:
+
+- GitHub: prefer `gh pr create`; verify `gh auth status` first
+- Gitee, GitLab, or unknown providers: use configured API/CLI tooling when available; otherwise push the branch and provide a manual PR/MR creation URL
+- do not claim a PR/MR was created unless a CLI or API returns a PR/MR URL
+- opening a browser PR/MR page is not PR/MR creation
+
+Submit / PR Preparation is mandatory for every completed coding task, even when the user did not ask to commit or open a PR. If there are unrelated or pre-existing worktree changes, explicitly list them under files to exclude. Include:
 
 - files to include
 - files to exclude
@@ -252,58 +283,13 @@ Even when the user did not ask to commit, include submit preparation in the fina
 
 ## Final Report Format
 
-For lightweight tasks, keep the report concise. For full workflow tasks, include all sections with concrete file and command names.
+Before the final response, read `references/final-report-templates.md` with `read_skill` and use the matching template exactly.
 
-For lightweight tasks, you may shorten the content of each section, but you must still include the report through `Submit / PR Preparation`.
+For lightweight tasks, keep the report concise but include every section through `Submit / PR Preparation`.
 
-When the task stops at Clarify because key business rules are missing, output only `Requirement Triage` and the clarification questions, then stop. Do not fabricate later sections.
+For full workflow tasks, include all sections with concrete file and command names.
 
-```markdown
-# Coding Report
-
-## 1. Triage / Clarify
-
-- Task type:
-- Workflow path:
-- Clarity:
-- Clarification needed:
-- Assumptions:
-- Risks:
-
-## 2. Plan
-
-1.
-2.
-3.
-
-## 3. Module Location
-
-| File/Module | Reason | Action |
-| --- | --- | --- |
-|  |  |  |
-
-## 4. Implementation Summary
-
--
-
-## 5. Verification
-
-| Command | Result | Notes |
-| --- | --- | --- |
-|  |  |  |
-
-## 6. Submit / PR Preparation
-
-- Files to include:
-- Files to exclude:
-- Commit message:
-- PR title:
-- PR body:
-
-## 7. Blockers / Follow-ups
-
--
-```
+When the task stops at Clarify because key business rules are missing, output only the Clarify Stop Template from `references/final-report-templates.md`, then stop. Do not fabricate later sections.
 
 ## Optional Run Artifacts
 
@@ -334,5 +320,6 @@ Call out these risks instead of blindly implementing them:
 - broad rewrites for a small localized request
 - changing tests to fit broken behavior
 - committing unrelated files
+- final reports that only say changed files and build status, omitting Triage / Clarify, Module Location, or Submit / PR Preparation
 
 If a safer alternative exists, propose it and proceed with the safer path unless the user explicitly chooses otherwise.

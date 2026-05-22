@@ -366,6 +366,8 @@ def test_system_prompt_mentions_agent_md_on_demand_and_includes_user_profile_and
     assert str(state_dir.resolve() / "history") in system_prompt_text
     assert "tools prefixed with `mcp__` are provided by external MCP servers" in system_prompt_text
     assert str(tmp_path.resolve()) in system_prompt_text
+    assert "Do not use POSIX heredocs" in system_prompt_text
+    assert "python - <<PY" in system_prompt_text
     assert "call `list_tools` instead of answering from memory" in system_prompt_text
     assert "Answer from the `list_tools` result" in system_prompt_text
     assert "call `list_tools` first" in system_prompt_text
@@ -373,6 +375,10 @@ def test_system_prompt_mentions_agent_md_on_demand_and_includes_user_profile_and
     assert "Coding skill trigger" in system_prompt_text
     assert "If `coding-flow` is available" in system_prompt_text
     assert "Coding-flow precedence" in system_prompt_text
+    assert "Coding-flow completion gate" in system_prompt_text
+    assert "final assistant response must follow the skill's required final report template" in system_prompt_text
+    assert "missing any required section from the selected skill template" in system_prompt_text
+    assert "missing required sections such as Triage / Clarify" not in system_prompt_text
     assert "Ambiguity handling" in system_prompt_text
     assert "obey its Clarify gate" in system_prompt_text
     assert "| Tool | Role |" not in system_prompt_text
@@ -387,6 +393,8 @@ def test_system_prompt_mentions_agent_md_on_demand_and_includes_user_profile_and
     assert "repository-aware coding tasks" in system_prompt_text
     assert "if `coding-flow` is available" in system_prompt_text
     assert "workflow and Clarify gate override generic coding guidance" in system_prompt_text
+    assert "template is mandatory for the final assistant response" in system_prompt_text
+    assert "requires reading additional resources" in system_prompt_text
     assert "project skills first, then user skills" in system_prompt_text
     assert "install a skill without specifying scope" in system_prompt_text
     assert "`~/.mybot/skills`" in system_prompt_text
