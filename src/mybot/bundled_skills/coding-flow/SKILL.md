@@ -18,6 +18,7 @@ Before repository exploration, planning, or editing, decide the task type and th
 - If the user asks to commit, push, create a PR/MR, or report delivery status, choose the delivery path immediately. Do not choose lightweight or full for delivery-only tasks.
 - If key business or technical rules are missing, stop at Clarify and ask up to 3 focused questions.
 - Implementation alone is not completion. A completed coding task must end with the required final report format for the selected workflow path.
+- For delivery tasks, Branch Intent Gate, Base Branch Gate, Commit Scope Gate, and PR Scope Gate are mandatory when applicable. Do not commit, push, or create a PR/MR before the required gate has been completed in the current delivery flow.
 
 ## Final Report Contract
 
@@ -54,12 +55,14 @@ Examples:
 Steps:
 
 1. Inspect git status, current branch, remotes, and recent commits.
-2. Identify intended files or commits and exclude unrelated worktree changes.
-3. If creating a PR/MR, establish PR scope before push or PR/MR creation: base, head, included commits, unrelated commits, files included, and files excluded.
-4. Commit only intended changes when needed.
-5. Push the head branch when needed.
-6. Create PR/MR only with authenticated CLI/API tooling that returns a PR/MR URL.
-7. Read `references/final-report-templates.md` and use Delivery Final Report.
+2. Run Branch Intent Gate before staging, committing, pushing, or creating a PR/MR.
+3. Determine the intended base branch with Base Branch Gate.
+4. Run Commit Scope Gate before `git add` or `git commit`.
+5. Commit only intended changes when needed.
+6. Run PR Scope Gate using the exact base/head pair that will be used for push and PR/MR creation.
+7. Push the head branch when needed.
+8. Create PR/MR only with authenticated CLI/API tooling that returns a PR/MR URL.
+9. Read `references/final-report-templates.md` and use Delivery Final Report.
 
 Final response rule: Delivery tasks MUST use Delivery Final Report. Do not use Lightweight Final Report or Full Final Report for commit, push, or PR/MR-only tasks.
 
@@ -280,6 +283,101 @@ Use validation methods that avoid accidentally initializing external services, d
 
 Only commit or create a PR when the user explicitly asks.
 
+### Mandatory Gate Transcript
+
+A delivery gate is complete only after its exact gate block has been printed in the conversation.
+
+Internal reasoning, implicit checks, or later final-report summaries do not count.
+
+If the required gate block has not been printed in the current delivery flow, the following commands are forbidden:
+
+- `git add`
+- `git commit`
+- `git push`
+- `gh pr create`
+- any PR/MR creation API call
+
+When a gate decision is `ask-user`, stop and ask the user. Do not continue to the next delivery action.
+
+### Branch Intent Gate
+
+Before creating a delivery branch, staging, committing, pushing, or creating a PR/MR, print:
+
+```text
+Branch Intent Gate
+Current branch: <branch>
+Task intent: <short task name>
+Branch/task match: yes | no | uncertain
+Decision: proceed | create-from-base | ask-user
+```
+
+Rules:
+
+- If `Branch/task match` is `yes`, continue to Commit Scope Gate.
+- If `Branch/task match` is `uncertain`, ask the user before creating a delivery branch, staging, committing, pushing, or creating a PR/MR.
+- If `Branch/task match` is `no`, do not create a new branch from the current HEAD.
+- When `Branch/task match` is `no`, first run Base Branch Gate, then create the new branch from the intended base.
+- Example allowed: `git checkout -b feature/comment-likes origin/dev`
+- Example forbidden: `git checkout -b feature/comment-likes`
+
+If the branch clearly describes a different feature, do not commit, push, or create a PR/MR from it.
+
+### Base Branch Gate
+
+Before creating a delivery branch or PR/MR, print:
+
+```text
+Base Branch Gate
+User-specified base: <branch | none>
+Detected plausible bases: <list>
+Selected base: <branch | none>
+Decision: proceed | ask-user
+```
+
+Rules:
+
+- If the user explicitly names a base branch, use it.
+- If the user does not name a base branch and the repository has multiple plausible bases such as `dev`, `master`, or `main`, ask the user before creating a delivery branch or PR/MR.
+- Do not guess between `dev`, `master`, and `main` when more than one exists.
+- Do not use a feature branch as base unless the user explicitly requests a stacked PR or explicitly names that feature branch as the base.
+
+### Stacked PR Rule
+
+A PR/MR from one feature branch into another feature branch is a stacked PR.
+
+Stacked PRs are allowed only when:
+
+- the user explicitly requests a stacked PR
+- or the user explicitly names the feature branch as the base
+
+Otherwise, use the repository integration branch such as `dev`, `main`, or `master`.
+
+### Commit Scope Gate
+
+Before running `git add` or `git commit`, print:
+
+```text
+Commit Scope Gate
+Current branch: <branch>
+Base branch: <branch | unknown>
+Files to stage:
+- <path>
+Files not to stage:
+- <path | none>
+Diff summary:
+- <summary>
+Proposed commit message: <message>
+Decision: proceed | ask-user | stop
+```
+
+Rules:
+
+- Do not commit if current branch does not match task intent.
+- Do not commit if files to stage include unrelated changes.
+- Do not commit if the intended base branch is unclear for a delivery task.
+- Prefer staging explicit intended files.
+- `git add -A` is allowed only when every changed file is listed and all changed files belong to the current task.
+
 Before commit or PR:
 
 - inspect `git status`
@@ -290,35 +388,64 @@ Before commit or PR:
 
 For commit, push, or PR-only tasks after code changes already exist, use the Delivery Final Report template from `references/final-report-templates.md`.
 
-Before creating or pushing a PR branch:
+### PR Scope Gate
 
-- identify the target base branch, such as `origin/main` or `origin/master`
-- check whether the current branch contains unrelated commits not in the target base
-- if unrelated commits would be included in the PR, warn the user and either create the PR branch from the target base with only intended changes, or ask how to proceed
+Before running `git push`, `gh pr create`, or any PR/MR creation API, compute scope using the exact base/head pair:
 
-Before creating a PR/MR, establish PR scope:
+- `git log --oneline <base>..HEAD`
+- `git diff --name-status <base>...HEAD`
+- `git diff --stat <base>...HEAD`
 
-- Base branch
-- Head branch
-- Included commits, from `base..head`
-- Whether unrelated commits are included
-- Files included in the PR/MR
-- Files excluded from the PR/MR
+Then print:
 
-If base, head, or included commits cannot be determined, do not create the PR/MR. Report the blocker. Do not write `checked` only; list commit hashes and subjects, or write `none` with an explanation.
+```text
+PR Scope Gate
+Base: <base>
+Head: <head>
+Included commits from base..head:
+- <hash> <subject>
+Unrelated commits included: yes | no
+Files included:
+- <path>
+Files excluded:
+- <path | none>
+Decision: proceed | ask-user | stop
+```
 
-Before running any PR/MR creation command, send a brief progress update named `PR Scope Gate` containing:
+Rules:
 
-- Base:
-- Head:
-- Included commits:
-- Unrelated commits included:
-- Files included:
-- Files excluded:
+- If this gate has not been printed in the current delivery flow, pushing or creating a PR/MR is forbidden.
+- Included commits must be computed from the exact base/head pair that will be used for PR/MR creation.
+- Do not compute against `origin/master` and then create the PR/MR against `dev`.
+- If unrelated commits are included, stop and ask the user or create a clean branch from the intended base.
+- If base, head, or included commits cannot be determined, do not push or create the PR/MR. Report the blocker. Do not write `checked` only; list commit hashes and subjects, or write `none` with an explanation.
 
-Only after this progress update may you run the PR/MR creation command. Run this final PR scope check after the intended commit exists and before `git push`, `gh pr create`, or equivalent PR/MR creation API calls.
+### PR Failure Recovery
 
-Included commits must be computed from the same base/head pair that will be used for PR/MR creation. Do not compute against `origin/master` and then create the PR/MR against `dev`.
+If `gh pr create` or another PR/MR creation command fails because of base, head, or commit scope:
+
+1. Stop retrying PR/MR creation.
+2. Re-run Base Branch Gate.
+3. Re-run PR Scope Gate with the user-selected base.
+4. Retry only after the user confirms the base or the gate decision is `proceed`.
+
+Do not retry with a different base branch just because it is likely to succeed.
+
+### Wrong Branch Recovery
+
+If a task was committed or PR'd from the wrong branch:
+
+1. Close the incorrect PR/MR if one exists.
+2. Identify the intended base branch.
+3. Create a new branch from the intended base.
+4. Cherry-pick only the intended commits.
+5. Resolve conflicts by preserving both base changes and task changes when compatible.
+6. Push the corrected branch.
+7. Create a new PR/MR against the correct base.
+8. Clean up the wrong branch only if it contains no unrelated user work, or after explicit user approval.
+9. Report the old PR, new PR, branch cleanup, conflict resolution, and verification.
+
+Never force-push or reset a branch that may contain unrelated user work without explicit confirmation.
 
 For Git remotes, prefer equivalent commands such as:
 
@@ -386,6 +513,11 @@ Call out these risks instead of blindly implementing them:
 - broad rewrites for a small localized request
 - changing tests to fit broken behavior
 - committing unrelated files
+- committing to a branch whose name clearly describes a different feature
+- guessing the PR/MR base branch when multiple likely bases exist
+- pushing before PR scope has been established
+- creating a PR/MR without listing included commits from the exact base/head pair
+- force-pushing or resetting a branch that may contain unrelated user work
 - final reports that only say changed files and build status, omitting Triage / Clarify, Module Location, or Submit / PR Preparation
 
 If a safer alternative exists, propose it and proceed with the safer path unless the user explicitly chooses otherwise.

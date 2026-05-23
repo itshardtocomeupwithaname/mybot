@@ -121,7 +121,7 @@ Use exactly these headings for completed full workflow code-changing tasks.
 
 Use for commit, push, or PR-only tasks after the code changes already exist.
 
-Delivery-only final responses must start with `## 1. Delivery Summary`.
+Delivery-only final responses must start with `## 1. Delivery Summary`. If the final response does not start with `## 1. Delivery Summary`, the delivery workflow is incomplete.
 
 Do not use Lightweight Final Report, Full Final Report, or informal summaries for delivery-only tasks.
 
@@ -138,7 +138,14 @@ Included commits must list commit hash and subject, for example `39044bc Show ar
 - Remote:
 - Pushed:
 
-## 2. PR Scope
+## 2. Gate Status
+
+- Branch Intent Gate:
+- Base Branch Gate:
+- Commit Scope Gate:
+- PR Scope Gate:
+
+## 3. PR Scope
 
 - Base:
 - Head:
@@ -147,18 +154,18 @@ Included commits must list commit hash and subject, for example `39044bc Show ar
 - Files included:
 - Files excluded:
 
-## 3. PR Status
+## 4. PR Status
 
 - Created:
 - URL:
 - Tooling:
 - Blocker:
 
-## 4. Verification / Checks
+## 5. Verification / Checks
 
 - `command`: passed | failed due to this change | failed due to existing/environment issue | unavailable because the project has no such command | replaced by targeted verification; notes
 
-## 5. Blockers / Manual Steps
+## 6. Blockers / Manual Steps
 
 -
 ```
@@ -204,9 +211,10 @@ Before the final response, verify:
 - The selected template matches the workflow path.
 - All required headings are present and in order.
 - Delivery tasks use Delivery Final Report, not Lightweight Final Report or Full Final Report.
-- Task type, workflow path, clarity, assumptions, and risks are stated.
-- Target files/modules include reasons and actions.
-- Implementation summary includes only actual changes.
+- Delivery Final Report includes Gate Status for Branch Intent Gate, Base Branch Gate, Commit Scope Gate, and PR Scope Gate.
+- For lightweight/full tasks, task type, workflow path, clarity, assumptions, and risks are stated.
+- For lightweight/full tasks, target files/modules include reasons and actions.
+- For lightweight/full tasks, implementation summary includes only actual changes.
 - Every verification result uses an allowed result label.
-- Submit / PR Preparation includes files to include, files to exclude, commit message, PR title, and PR body.
+- For lightweight/full tasks, Submit / PR Preparation includes files to include, files to exclude, commit message, PR title, and PR body.
 - Delivery Final Report includes base, head, included commits, unrelated commits, files included, and files excluded when a PR/MR is involved.
