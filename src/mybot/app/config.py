@@ -97,6 +97,7 @@ def default_config_data() -> dict:
         workdir: 可选，agent 工作区（空字符串则默认当前目录）
         state_dir: 可选，agent 项目状态目录（空字符串则默认 ~/.mybot/projects/<project-id>）
         token_threshold: 可选，官方 count_tokens 的 input_tokens 超此值时自动 compact（默认 5000）
+        max_tokens: 可选，单次 LLM 响应最多生成 token 数（默认 32768）
         keep_recent: 可选，保留最近N条tool_result正文，较旧的替换为占位符
         min_replace_len: 可选，仅替换tool_result正文中超过该长度的字符串
         summarize_max_chars: 可选，仅摘要「老历史」时序列化后截断长度（字符）；后缀截断
@@ -113,6 +114,7 @@ def default_config_data() -> dict:
         "workdir": "",
         "state_dir": "",
         "token_threshold": 400000,
+        "max_tokens": 32768,
         "keep_recent": 3,
         "min_replace_len": 100,
         "summarize_max_chars": 50000,
@@ -240,6 +242,7 @@ class Settings:
     api_key: str
     base_url: str | None
     token_threshold: int
+    max_tokens: int
     keep_recent: int
     min_replace_len: int
     summarize_max_chars: int
@@ -330,6 +333,7 @@ def load_settings(config_path: Path | None = None) -> Settings:
 
     # 读取各项整型配置
     token_threshold = int(data["token_threshold"])
+    max_tokens = max(1, int(data.get("max_tokens", 32768)))
     keep_recent = int(data["keep_recent"])
     min_replace_len = int(data["min_replace_len"])
     summarize_max_chars = int(data["summarize_max_chars"])
@@ -396,6 +400,7 @@ def load_settings(config_path: Path | None = None) -> Settings:
         api_key=api_key,
         base_url=base_url,
         token_threshold=token_threshold,
+        max_tokens=max_tokens,
         keep_recent=keep_recent,
         min_replace_len=min_replace_len,
         summarize_max_chars=summarize_max_chars,

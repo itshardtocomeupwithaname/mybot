@@ -112,7 +112,7 @@ def _handle_stream_request(
             system=system,
             messages=api_messages,
             tools=tools,
-            max_tokens=65536,
+            max_tokens=settings.max_tokens,
         )
         return _consume_assistant_stream(
             stream,
@@ -150,7 +150,7 @@ def _handle_stream_request(
                 system=system,
                 messages=api_messages,
                 tools=tools,
-                max_tokens=65536,
+                max_tokens=settings.max_tokens,
             )
             return _consume_assistant_stream(
                 stream,
@@ -179,7 +179,7 @@ def _handle_stream_request(
                 system=system,
                 messages=api_messages,
                 tools=tools,
-                max_tokens=65536,
+                max_tokens=settings.max_tokens,
             )
             return _consume_assistant_stream(
                 stream,

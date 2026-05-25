@@ -11,6 +11,7 @@
   "workdir": "",
   "state_dir": "",
   "token_threshold": 400000,
+  "max_tokens": 32768,
   "keep_recent": 3,
   "min_replace_len": 100,
   "summarize_max_chars": 50000,

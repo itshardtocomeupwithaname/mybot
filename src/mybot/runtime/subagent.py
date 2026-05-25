@@ -60,7 +60,7 @@ class SubagentManager:
                 system=self._system,
                 messages=sub_messages,
                 tools=self._child_tools,
-                max_tokens=65536,
+                max_tokens=self._settings.max_tokens,
             )
             assistant_msg = {"role": "assistant", "content": [b.to_dict() for b in response.content], "model": model_ref}
             if response.provider_metadata:

@@ -15,6 +15,7 @@ def test_ensure_config_file_creates_defaults(tmp_path: Path):
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["active_model"] == ""
     assert data["models"] == {}
+    assert data["max_tokens"] == 32768
     assert data["stream_output"] is True
     assert data["web_search_provider"] == "auto"
     assert data["server"]["transport"] == "qq"
@@ -120,6 +121,7 @@ def test_load_settings_parses_custom_values(tmp_path: Path, monkeypatch):
     assert settings.state_dir == state_dir.resolve()
     assert settings.log_file == log_path.resolve()
     assert settings.stream_output is False
+    assert settings.max_tokens == 32768
     assert settings.web_search_provider == "tavily"
     assert settings.tavily_api_key == "tvly-test"
     assert settings.web_search_timeout == 7
@@ -317,6 +319,7 @@ def test_system_prompt_mentions_agent_md_on_demand_and_includes_user_profile_and
         api_key="k",
         base_url=None,
         token_threshold=1,
+        max_tokens=32768,
         keep_recent=1,
         min_replace_len=1,
         summarize_max_chars=1,
