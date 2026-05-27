@@ -44,7 +44,6 @@ Coding agent 要完成真实工程任务，必须能：
 | `tools/web.py` | `web_search`、`web_fetch` |
 | `tools/skills.py` | `list_skills`、`read_skill` |
 | `tools/user_profile.py` | `read_user_profile`、`update_user_profile` |
-| `tools/desktop/` | Windows 桌面自动化、截图、OCR、点击文本 |
 
 ## schema 和 handler 为什么分开
 
@@ -107,7 +106,6 @@ Coding agent 要完成真实工程任务，必须能：
 | Web | `web_search`, `web_fetch` | 搜索和抓取网页正文 |
 | Skills | `list_skills`, `read_skill` | 动态发现和读取技能 |
 | 用户画像 | `read_user_profile`, `update_user_profile` | 维护全局 USER.md |
-| Desktop | `open_app`, `open_url`, `list_windows`, `focus_window`, `type_text`, `press_keys`, `scroll`, `click`, `screenshot`, `crop_screenshot`, `ocr_screenshot`, `locate_text`, `click_text` | 本机 GUI 自动化 |
 | 元工具 | `list_tools`, `compact`, `run_subagent` | 查询能力、压缩、委托子任务 |
 
 ## 每个工具的作用和存在原因
@@ -128,19 +126,6 @@ Coding agent 要完成真实工程任务，必须能：
 | `grep` | 按正则搜索文件内容，支持 include/exclude、大小写、上下文和最大结果数。 | Coding agent 经常需要找符号、调用点、配置项；专用搜索工具比 shell grep 更安全、输出更结构化。 |
 | `web_search` | 关键词搜索网页，优先 Tavily，否则使用 ddgs，返回标题、摘要和链接。 | 当项目问题依赖外部文档、错误信息或最新资料时，模型需要可控地获取外部线索。 |
 | `web_fetch` | 抓取 http(s) URL 正文并转成可读文本，可限制最大字符数。 | 搜索结果只给摘要，不足以理解文档；fetch 让模型读取指定网页内容，同时集中处理截断和格式化。 |
-| `open_app` | 启动本机桌面应用，可附带文件、URL 或参数。 | 有些任务需要打开浏览器、编辑器或其他 GUI 程序；桌面能力让 agent 不局限于终端。 |
-| `open_url` | 用默认浏览器打开 URL。 | 适合需要人工可见页面、OAuth 登录、网页验证或 GUI 检查的场景。 |
-| `list_windows` | 列出当前可见窗口，可按标题过滤。 | GUI 自动化前必须知道有哪些窗口和窗口 ID；这是后续聚焦、截图、点击的基础。 |
-| `focus_window` | 根据窗口 ID 或标题把窗口切到前台。 | 键盘输入和点击依赖当前焦点；显式聚焦可以减少误操作到错误窗口。 |
-| `type_text` | 向当前聚焦窗口输入或粘贴文本。 | 用于填写表单、输入命令、编辑 GUI 文本；和 shell 分开，因为目标是桌面窗口而不是终端进程。 |
-| `press_keys` | 在当前聚焦窗口发送快捷键或按键序列。 | GUI 操作常依赖 Enter、Tab、Ctrl+L、Ctrl+S 等快捷键；封装后模型不用直接调用底层自动化库。 |
-| `scroll` | 滚动当前活动窗口。 | 网页和长页面验证需要移动视口；独立工具让滚动动作可表达、可限制。 |
-| `click` | 按屏幕坐标或窗口相对坐标点击。 | OCR 或截图定位后需要真实点击；封装点击可以统一按钮、次数和坐标基准。 |
-| `screenshot` | 截取全屏或窗口截图并保存到工作区。 | agent 需要观察 GUI 当前状态；截图是桌面自动化的视觉输入。 |
-| `crop_screenshot` | 裁剪已有截图中的局部区域。 | 全屏 OCR 成本高且噪声多；裁剪后可聚焦关键区域，提高识别和验证质量。 |
-| `ocr_screenshot` | 对截图做 OCR，返回文本块和坐标。 | 模型不能直接读屏幕文字；OCR 把 GUI 视觉状态转换成可推理的结构化文本。 |
-| `locate_text` | 在截图 OCR 结果中查找指定文本并返回坐标。 | GUI 自动化经常要点击“确定”“登录”等文字；该工具把文本目标转成坐标目标。 |
-| `click_text` | 在截图中找到指定文本并点击其位置。 | 这是 OCR 定位和点击的组合快捷路径，减少多步 GUI 操作的中间误差。 |
 | `run_subagent` | 把自包含子任务交给 fresh context 的子 agent，返回文本摘要。 | 大范围探索或多步调查会污染主上下文；subagent 可隔离上下文、并行化思考，但禁止递归调用和部分高风险工具。 |
 | `compact` | 请求手动压缩当前上下文；实际压缩分支由 runtime 处理。 | 长任务可能在自动阈值前就需要整理历史；把压缩作为显式能力，可以让模型在上下文噪声过大时主动减负。 |
 | MCP 动态工具 | 由 `MCPManager` 从外部 MCP server 注入，名称和 schema 运行时决定。 | 外部系统能力不应硬编码进内置工具；MCP 让数据库、浏览器、公司内部系统等能力按 server 动态接入，同时复用同一套 registry 和 agent loop。 |
@@ -165,19 +150,6 @@ Coding agent 要完成真实工程任务，必须能：
 | `grep`                | 像在整个项目里搜索一句话或一个函数名。它解决“我知道要找什么，但不知道在哪个文件”的问题。                     |
 | `web_search`          | 像让 agent 出去搜索资料。遇到新库文档、报错信息、外部 API 变化时，不能只靠模型记忆。                  |
 | `web_fetch`           | 像打开搜索结果中的某一页仔细阅读。搜索只给线索，fetch 才能读完整网页内容。                          |
-| `open_app`            | 像让 agent 打开一个桌面软件。不是所有任务都在命令行里，有些需要浏览器、编辑器或 GUI 程序。               |
-| `open_url`            | 像让 agent 在浏览器打开网页。适合登录、查看页面、做人工可见的验证。                             |
-| `list_windows`        | 像让 agent 看一眼桌面上开了哪些窗口。做 GUI 操作前，必须知道目标窗口在哪里。                      |
-| `focus_window`        | 像先把正确窗口点到最前面。否则后续输入文字或快捷键可能打到错误窗口。                                |
-| `type_text`           | 像让 agent 在当前窗口里打字或粘贴。用于填写输入框、搜索框、编辑器内容等。                          |
-| `press_keys`          | 像让 agent 按快捷键。GUI 里很多操作靠 Enter、Tab、Ctrl+S、Ctrl+L 完成。              |
-| `scroll`              | 像让 agent 滚动页面。网页或长窗口看不到下方内容时，需要移动视野。                              |
-| `click`               | 像让 agent 按坐标点鼠标。截图或 OCR 找到位置后，需要实际点击才能操作。                         |
-| `screenshot`          | 像给 agent 拍一张屏幕照片。模型需要知道 GUI 当前长什么样，截图就是视觉输入。                      |
-| `crop_screenshot`     | 像把截图裁成重点区域。全屏信息太杂，裁剪后更容易识别关键按钮或文字。                                |
-| `ocr_screenshot`      | 像把截图里的文字读出来。模型不能直接操作像素，OCR 把屏幕文字转成可理解的文本和坐标。                      |
-| `locate_text`         | 像在截图里找某个按钮或文字的位置。比如找到“确定”“登录”“提交”在哪里。                             |
-| `click_text`          | 像告诉 agent“点那个写着登录的按钮”。它把找文字和点击合在一起，简化常见 GUI 操作。                   |
 | `run_subagent`        | 像临时派一个助手去查资料或探索代码。主 agent 不想把上下文塞满时，可以让子 agent 做独立调查，再汇报结论。       |
 | `compact`             | 像让 agent 整理聊天记录和工具输出。长任务里历史太多会干扰推理，压缩可以保留重点、丢掉噪声。                 |
 | MCP 动态工具              | 像给 agent 外接插件。项目不需要把所有能力都写死，外部 MCP server 可以临时提供数据库、浏览器、公司系统等新工具。 |

@@ -91,11 +91,7 @@ def extract_screenshot_paths(messages: list[dict], *, workdir: Path, max_images:
             if not isinstance(part, dict) or part.get("type") != "tool_result":
                 continue
             payload = _parse_tool_result_payload(part.get("content"))
-            path: Path | None = None
-            if isinstance(payload, dict) and str(payload.get("kind") or "") == "desktop.screenshot":
-                path = _resolve_image_path(payload, workdir)
-            else:
-                path = _extract_markdown_image_path(part.get("content"), workdir)
+            path = _extract_markdown_image_path(part.get("content"), workdir)
             if path is not None:
                 all_paths.append(str(path))
     return all_paths[:max_images], len(all_paths)

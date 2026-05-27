@@ -10,21 +10,6 @@ from typing import Any, Callable
 from mybot.app.config import Settings, state_dir as global_state_dir
 from mybot.llm.adapter import LLMClient
 from mybot.runtime.subagent import SubagentManager
-from mybot.tools.desktop.api import (
-    run_click,
-    run_click_text,
-    run_crop_screenshot,
-    run_focus_window,
-    run_list_windows,
-    run_locate_text,
-    run_ocr_screenshot,
-    run_open_app,
-    run_open_url,
-    run_press_keys,
-    run_screenshot,
-    run_scroll,
-    run_type_text,
-)
 from mybot.tools.filesystem import run_read, run_replace_in_file, run_write
 from mybot.tools.patch import run_apply_patch
 from mybot.tools.schemas import RUN_SUBAGENT_TOOL, TOOLS, _SUBAGENT_EXCLUDED_NAMES
@@ -142,66 +127,6 @@ def _standard_tool_handlers(settings: Settings) -> ToolHandlers:
             },
         ),
         "web_fetch": make(run_web_fetch, positional=("url",), defaults={"max_chars": None}),
-        "open_app": make(run_open_app, defaults={"app": None, "path": None, "args": None}, workdir_position="first"),
-        "open_url": make(run_open_url, defaults={"url": None}, workdir_position="first"),
-        "list_windows": make(run_list_windows, defaults={"title_contains": None}, workdir_position="first"),
-        "focus_window": make(
-            run_focus_window,
-            defaults={"window_id": None, "title_contains": None},
-            workdir_position="first",
-        ),
-        "type_text": make(run_type_text, defaults={"text": None, "interval_ms": 0}, workdir_position="first"),
-        "press_keys": make(run_press_keys, defaults={"keys": None}, workdir_position="first"),
-        "scroll": make(run_scroll, defaults={"amount": None}, workdir_position="first"),
-        "click": make(
-            run_click,
-            defaults={
-                "x": None,
-                "y": None,
-                "button": "left",
-                "clicks": 1,
-                "relative_to": "screen",
-                "window_id": None,
-            },
-            workdir_position="first",
-        ),
-        "screenshot": make(run_screenshot, defaults={"target": "screen", "window_id": None}, workdir_position="first"),
-        "crop_screenshot": make(
-            run_crop_screenshot,
-            defaults={"path": None, "x": None, "y": None, "width": None, "height": None},
-            workdir_position="first",
-        ),
-        "ocr_screenshot": make(
-            run_ocr_screenshot,
-            defaults={"path": None, "min_confidence": 0.0},
-            workdir_position="first",
-        ),
-        "locate_text": make(
-            run_locate_text,
-            defaults={
-                "path": None,
-                "query": None,
-                "match_mode": "contains",
-                "case_sensitive": False,
-                "index": None,
-                "min_confidence": 0.0,
-            },
-            workdir_position="first",
-        ),
-        "click_text": make(
-            run_click_text,
-            defaults={
-                "path": None,
-                "query": None,
-                "match_mode": "contains",
-                "case_sensitive": False,
-                "index": 0,
-                "button": "left",
-                "clicks": 1,
-                "min_confidence": 0.0,
-            },
-            workdir_position="first",
-        ),
     }
 
 

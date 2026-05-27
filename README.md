@@ -91,7 +91,7 @@ Eval Runner -> isolated task workspace -> agent execution -> automatic checks ->
 - `planning/`：意图分类、结构化计划输出、Plan/Build 交互基础设施、进度判断
 - `sessions/`：多会话持久化、标题裁剪、JSONL 存储与会话列表
 - `llm/`：provider 抽象层与适配器实现，内置限流重试（指数退避 + 抖动，最多 3 次）
-- `tools/`：shell、filesystem、search、web、patch、desktop automation 等工具定义与实现
+- `tools/`：shell、filesystem、search、web、patch、skills 等工具定义与实现
 - `remote/`：远程服务入口与 MCP manager
 - `eval/`：suite 化评测框架，包含任务加载、task type 执行、checks 与报告输出
 
@@ -376,7 +376,7 @@ mybot init -h
 - Plan/Build 两阶段模式
 - eval loader / runner / checks
 - OpenAI usage 提取与 token tracker 降级显示
-- session / compaction / MCP / transports / desktop tools
+- session / compaction / MCP / transports
 
 ## 项目结构
 

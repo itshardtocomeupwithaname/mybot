@@ -727,87 +727,12 @@ def test_router_can_send_only_finish_tool_progress(settings, tmp_state_dir):
     assert [payload.text for payload in progress] == ["[tool] grep 执行失败 · 5ms\nerror: boom"]
 
 
-def test_router_extracts_screenshot_paths_from_tool_results(settings, tmp_workdir, tmp_state_dir):
-    manager = SessionManager(tmp_state_dir)
-    screenshot_dir = tmp_workdir / "artifacts" / "screenshots"
-    screenshot_dir.mkdir(parents=True)
-    first = screenshot_dir / "one.png"
-    second = screenshot_dir / "two.png"
-    first.write_bytes(b"one")
-    second.write_bytes(b"two")
-
-    def fake_run_agent(session, **_kwargs):
-        session.messages.append(
-            {
-                "role": "assistant",
-                "content": [{"type": "text", "text": "done, 2 screenshots"}],
-            }
-        )
-        session.messages.append(
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": "tool-1",
-                        "content": json.dumps(
-                            {
-                                "ok": True,
-                                "kind": "desktop.screenshot",
-                                "path": "artifacts/screenshots/one.png",
-                                "abs_path": str(first),
-                            },
-                            ensure_ascii=False,
-                        ),
-                    },
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": "tool-2",
-                        "content": json.dumps(
-                            {
-                                "ok": True,
-                                "kind": "desktop.screenshot",
-                                "path": "artifacts/screenshots/two.png",
-                                "abs_path": str(second),
-                            },
-                            ensure_ascii=False,
-                        ),
-                    },
-                ],
-            }
-        )
-
-    router = MessageRouter(
-        settings=settings,
-        client=None,
-        session_manager=manager,
-        tool_handlers={},
-        tools=[],
-        allowed_users={"user-1"},
-        run_agent=fake_run_agent,
-        max_reply_images=5,
-    )
-
-    reply = router.handle_message(
-        IncomingMessage(
-            transport="qq",
-            conversation_id="conv-1",
-            sender_id="user-1",
-            text="take two screenshots",
-        )
-    )
-
-    assert reply.text == "done, 2 screenshots"
-    assert reply.image_paths == (str(first), str(second))
-
-
 def test_router_limits_returned_images_and_appends_notice(settings, tmp_workdir, tmp_state_dir):
     manager = SessionManager(tmp_state_dir)
-    screenshot_dir = tmp_workdir / "artifacts" / "screenshots"
-    screenshot_dir.mkdir(parents=True)
+    screenshot_dir = tmp_workdir
     image_paths = []
     for i in range(3):
-        path = screenshot_dir / f"{i}.png"
+        path = screenshot_dir / f"playwright-{i}.png"
         path.write_bytes(str(i).encode())
         image_paths.append(path)
 
@@ -822,15 +747,7 @@ def test_router_limits_returned_images_and_appends_notice(settings, tmp_workdir,
                     {
                         "type": "tool_result",
                         "tool_use_id": f"tool-{idx}",
-                        "content": json.dumps(
-                            {
-                                "ok": True,
-                                "kind": "desktop.screenshot",
-                                "path": f"artifacts/screenshots/{idx}.png",
-                                "abs_path": str(path),
-                            },
-                            ensure_ascii=False,
-                        ),
+                        "content": f"### Result\n- [Screenshot of full page](./playwright-{idx}.png)\n",
                     }
                     for idx, path in enumerate(image_paths)
                 ],

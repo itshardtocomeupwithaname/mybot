@@ -127,7 +127,7 @@ def test_load_settings_parses_custom_values(tmp_path: Path, monkeypatch):
     assert settings.web_search_timeout == 7
 
 
-def test_system_prompt_mentions_desktop_vs_playwright_screenshots(tmp_path: Path):
+def test_system_prompt_mentions_playwright_screenshots(tmp_path: Path):
     workdir = tmp_path / "wd"
     state_dir = tmp_path / "state"
     cfg = tmp_path / "config.json"
@@ -157,7 +157,6 @@ def test_system_prompt_mentions_desktop_vs_playwright_screenshots(tmp_path: Path
     settings = config.load_settings(cfg)
     text = prompt.system_prompt(settings, mcp_tools=[{"name": "mcp__playwright__browser_take_screenshot", "description": "Take page screenshot"}])
 
-    assert "desktop, native apps, or the whole screen" in text
     assert "prefer the Playwright screenshot tool" in text
     assert "**Current model profile:** `gpt`" in text
     assert "**Current API type:** `openai`" in text

@@ -100,7 +100,7 @@ agent 很容易说自己完成了，但实际可能没改对或乱改文件。ev
 
 - 设计并实现 local-first AI Coding Agent runtime，支持 CLI/QQ 入口、多会话 JSONL 持久化、Plan/Build 双模式和多轮 tool-use 执行闭环。
 - 设计统一 `LLMClient` adapter 层，兼容 Anthropic 与 OpenAI-compatible API，处理流式输出、工具调用转换、usage fallback、429 重试和 thinking mode 字段回放。
-- 构建 workdir 沙箱工具系统，支持 shell/filesystem/search/web/patch/desktop/skills/MCP 等工具，并通过 registry 统一 schema 和 handler。
+- 构建 workdir 沙箱工具系统，支持 shell/filesystem/search/web/patch/skills/MCP 等工具，并通过 registry 统一 schema 和 handler。
 - 实现 micro/auto/manual 三层上下文压缩，控制长任务中的工具输出和历史消息膨胀。
 - 构建 task-based eval runner，通过隔离工作区、自动 checks 和修改范围检测验证 agent 工程任务能力。
 

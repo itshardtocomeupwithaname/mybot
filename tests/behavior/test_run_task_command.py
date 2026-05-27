@@ -43,7 +43,6 @@ def test_run_headless_task_returns_structured_result(monkeypatch, settings, tmp_
         enable_subagent=False,
         enable_compaction=True,
         enable_mcp=False,
-        enable_desktop_tools=False,
     )
 
     assert result["status"] == "success"
@@ -75,7 +74,6 @@ def test_run_headless_task_rejects_unimplemented_strategy(settings, tmp_path: Pa
             enable_subagent=True,
             enable_compaction=True,
             enable_mcp=False,
-            enable_desktop_tools=False,
         )
 
 
@@ -105,7 +103,6 @@ def test_run_headless_task_preserves_diagnostics_on_request_limit(monkeypatch, s
         enable_subagent=False,
         enable_compaction=True,
         enable_mcp=False,
-        enable_desktop_tools=False,
     )
 
     assert result["status"] == "error"
@@ -118,19 +115,17 @@ def test_run_headless_task_preserves_diagnostics_on_request_limit(monkeypatch, s
     assert result["history_path"]
 
 
-def test_filter_tools_can_disable_subagent_and_desktop_tools():
+def test_filter_tools_can_disable_subagent():
     handlers = {
         "bash": lambda **_kwargs: "ok",
         "run_subagent": lambda **_kwargs: "ok",
-        "click": lambda **_kwargs: "ok",
     }
-    tools = [{"name": "bash"}, {"name": "run_subagent"}, {"name": "click"}]
+    tools = [{"name": "bash"}, {"name": "run_subagent"}]
 
     filtered_handlers, filtered_tools = commands._filter_tools(
         handlers,
         tools,
         enable_subagent=False,
-        enable_desktop_tools=False,
     )
 
     assert set(filtered_handlers) == {"bash"}

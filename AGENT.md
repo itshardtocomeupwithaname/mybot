@@ -53,43 +53,14 @@ MyBot 现在是一个本地运行的 Python 智能体宿主，既支持原有的
 - MessageRouter 负责鉴权、session key 生成、远程 slash command 和 agent 调用
 - 远程回复支持文本和图片路径结构化返回；具体是否上传图片取决于 transport 能力
 
-### 5. Windows 桌面工具
-
-当前已实现 **Windows-only** 桌面工具，代码在：
-
-- `src/mybot/tools/desktop/api.py`
-- `src/mybot/tools/desktop/windows.py`
-
-已注册工具：
-
-- `open_app`
-- `open_url`
-- `list_windows`
-- `focus_window`
-- `type_text`
-- `press_keys`
-- `scroll`
-- `click`
-- `screenshot`
-- `crop_screenshot`
-- `ocr_screenshot`
-- `locate_text`
-- `click_text`
-
-其中：
-
-- `screenshot` 支持全屏或窗口截图，保存到 `workdir/artifacts/screenshots/`
-- `type_text`：ASCII 走键盘输入，非 ASCII 走剪贴板粘贴
-- `focus_window` 支持按 `window_id` 或 `title_contains` 定位窗口
-
-### 6. 远程截图返回
+### 5. 远程截图返回
 
 - 远程回复链路已支持“文本 + 图片”结构化返回
-- `screenshot` 工具的结果会被 `message_router` 自动识别
+- Playwright MCP 截图结果会被 `message_router` 自动识别
 - QQ 通道会尽量通过 C2C 文件上传发送图片；失败时回退为文本说明图片保存在本地
 - 默认最多发送 `server.max_reply_images` 张，当前默认值为 `5`
 
-### 7. 现有通用工具
+### 6. 现有通用工具
 
 原有完整工具集仍保留：
 
@@ -177,7 +148,6 @@ python -m mybot.cli
 - `src/mybot/transports/qq.py`：QQ 官方机器人单聊接入与回消息
 - `src/mybot/tools/registry.py`：工具 handler 注册中心
 - `src/mybot/tools/schemas.py`：工具 schema 声明
-- `src/mybot/tools/desktop/windows.py`：Windows 桌面工具实现
 - `src/mybot/runtime/subagent.py`：子任务 agent 管理
 - `src/mybot/compaction/`：token 估算、micro/auto/manual compaction
 
@@ -186,7 +156,6 @@ python -m mybot.cli
 - 文件系统工具始终限制在 `workdir` 内，禁止 `..` 越界
 - 后台 shell 在 Windows 使用 `DETACHED_PROCESS`
 - 远程入口当前内置 QQ transport；其他 IM 平台尚未实现
-- 桌面工具当前只支持 Windows
 - QQ 通道支持文本回复，并会尽量上传图片附件；失败时保留本地路径提示
 - 当前仓库没有完整 CI，但本地测试已覆盖核心行为
 
@@ -202,7 +171,6 @@ python -m mybot.cli
 - MCP manager
 - QQ transport
 - message router / dispatcher
-- Windows desktop 工具核心逻辑
 
 ## 对 agent 的建议
 
@@ -214,7 +182,4 @@ python -m mybot.cli
   - `src/mybot/runtime/message_router.py`
   - `src/mybot/runtime/message_reply.py`
   - `src/mybot/transports/qq.py`
-- 若涉及桌面工具，优先检查：
-  - `src/mybot/tools/desktop/api.py`
-  - `src/mybot/tools/desktop/windows.py`
 - 若涉及提示词、技能或工作区行为，额外检查 `src/mybot/app/prompt.py`、`src/mybot/app/skills_loader.py`、`src/mybot/app/steering_sync.py` 与 `src/mybot/templates/`

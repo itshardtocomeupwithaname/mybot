@@ -80,24 +80,6 @@ from mybot.cli.session_handlers import (
 
 log = logging.getLogger(__name__)
 
-_DESKTOP_TOOL_NAMES = frozenset(
-    {
-        "open_app",
-        "open_url",
-        "list_windows",
-        "focus_window",
-        "type_text",
-        "press_keys",
-        "scroll",
-        "click",
-        "screenshot",
-        "crop_screenshot",
-        "ocr_screenshot",
-        "locate_text",
-        "click_text",
-    }
-)
-
 MYBOT_ASCII_BANNER = """\
  ███╗   ███╗██╗   ██╗██████╗  ██████╗ ████████╗
  ████╗ ████║╚██╗ ██╔╝██╔══██╗██╔═══██╗╚══██╔══╝
@@ -329,13 +311,10 @@ def _filter_tools(
     tools: list[dict[str, Any]],
     *,
     enable_subagent: bool,
-    enable_desktop_tools: bool,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     disabled = set()
     if not enable_subagent:
         disabled.add("run_subagent")
-    if not enable_desktop_tools:
-        disabled.update(_DESKTOP_TOOL_NAMES)
     if not disabled:
         return handlers, tools
     return (
@@ -379,7 +358,6 @@ def _run_headless_task(
     enable_subagent: bool,
     enable_compaction: bool,
     enable_mcp: bool,
-    enable_desktop_tools: bool,
 ) -> dict[str, Any]:
     if strategy != "build-only":
         raise RuntimeError("Only build-only strategy is implemented in this phase")
@@ -413,7 +391,6 @@ def _run_headless_task(
             handlers,
             tools,
             enable_subagent=enable_subagent,
-            enable_desktop_tools=enable_desktop_tools,
         )
         _apply_bash_approval_policy(handlers, approval_policy)
 
@@ -870,11 +847,6 @@ def run_task_command(
         "--enable-mcp/--disable-mcp",
         help="Enable configured MCP servers for this headless run.",
     ),
-    enable_desktop_tools: bool = typer.Option(
-        False,
-        "--enable-desktop-tools/--disable-desktop-tools",
-        help="Enable desktop automation tools.",
-    ),
 ) -> None:
     """Run one task non-interactively and emit structured JSON for benchmarks."""
     cfg_path = _resolve_cfg_path(config)
@@ -892,7 +864,6 @@ def run_task_command(
             enable_subagent=enable_subagent,
             enable_compaction=enable_compaction,
             enable_mcp=enable_mcp,
-            enable_desktop_tools=enable_desktop_tools,
         )
     except Exception as exc:
         result = {

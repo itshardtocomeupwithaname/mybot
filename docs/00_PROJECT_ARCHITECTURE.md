@@ -48,7 +48,7 @@ runtime.agent_loop
 tools.registry
       |
       +--> shell / filesystem / search / patch / web
-      +--> skills / user profile / desktop
+      +--> skills / user profile
       +--> compact / run_subagent
       `--> MCP dynamic tools
 
@@ -65,7 +65,7 @@ isolated workspace -> real agent loop -> checks -> report.json/report.md
 | `app` | 准备运行环境：配置、prompt、日志、skills、AGENTS 初始化 | `app/config.py`, `app/prompt.py` |
 | `cli` | 本地入口：REPL、slash command、Plan/Build、模型/会话切换 | `cli/commands.py` |
 | `runtime` | agent 状态机：请求模型、执行工具、远程路由 | `runtime/agent.py` |
-| `tools` | 宿主能力：文件、shell、搜索、patch、web、desktop、skills | `tools/registry.py`, `tools/schemas.py` |
+| `tools` | 宿主能力：文件、shell、搜索、patch、web、skills | `tools/registry.py`, `tools/schemas.py` |
 | `llm` | provider 适配：Anthropic / OpenAI-compatible 统一接口 | `llm/adapter.py` |
 | `sessions` | 多会话持久化与 request view 构造 | `sessions/manager.py` |
 | `compaction` | 长上下文治理：micro / auto / manual | `compaction/` |

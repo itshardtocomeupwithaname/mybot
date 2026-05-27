@@ -107,10 +107,6 @@ const mybotAgent: Agent.Definition<(typeof models)[number]> = {
     if (process.env.MYBOT_ENABLE_MCP === "1") {
       args.push("--enable-mcp");
     }
-    if (process.env.MYBOT_ENABLE_DESKTOP_TOOLS === "1") {
-      args.push("--enable-desktop-tools");
-    }
-
     try {
       options.logger.log([command, ...args].join(" "));
       const proc = await runProcess(command, args, options.cwd);
