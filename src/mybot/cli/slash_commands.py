@@ -22,6 +22,11 @@ def format_slash_help(*, mode: str) -> str:
                 "/plan       生成当前任务计划",
                 "/build      切回 build 模式，并执行已生成计划",
                 "/clear-plan 清空当前计划",
+                "/workflow   显式启动澄清→方案→编码→测试→提测工作流",
+                "/ok         确认当前 workflow 阶段",
+                "/change     修改当前 workflow 阶段",
+                "/replay     从指定 workflow 阶段重放",
+                "/cancel     取消当前 workflow",
                 "/session    管理历史会话",
                 "/compact    压缩当前会话",
                 "q/exit/bye  退出",
@@ -56,6 +61,13 @@ def format_status(
         lines.append(f"agent_mode: {current_mode}")
     if plan_status:
         lines.append(f"plan_status: {plan_status}")
+    workflow = session.metadata.get("workflow") if isinstance(session.metadata, dict) else None
+    if isinstance(workflow, dict):
+        lines.append(f"workflow_status: {workflow.get('status')}")
+        lines.append(f"workflow_stage: {workflow.get('current_stage')}")
+        skills = workflow.get("matched_skills")
+        if isinstance(skills, list) and skills:
+            lines.append(f"workflow_skills: {', '.join(str(skill) for skill in skills)}")
     if mode == "cli":
         lines.append(f"stream_output: {settings.stream_output}")
     else:
