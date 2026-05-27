@@ -39,6 +39,7 @@ def settings(tmp_workdir: Path, tmp_state_dir: Path) -> Settings:
         model_id="fake-model",
         api_key="fake-key",
         base_url=None,
+        max_tokens=1024,
         token_threshold=1000,
         keep_recent=1,
         min_replace_len=5,

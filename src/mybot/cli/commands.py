@@ -77,8 +77,6 @@ from mybot.cli.session_handlers import (
     _handle_slash_new,
     _handle_slash_session,
 )
-from mybot.cli.workflow_handlers import handle_workflow_command
-from mybot.workflow.orchestrator import WorkflowOrchestrator
 
 log = logging.getLogger(__name__)
 
@@ -670,21 +668,6 @@ def _run_repl(cfg_path: Path) -> None:
                 manager.save(session)
                 continue
 
-            if handle_workflow_command(
-                query,
-                session=session,
-                workdir=settings.workdir,
-                console=console,
-                client=client,
-                model_id=settings.model_id,
-                settings=settings,
-                tool_handlers=handlers,
-                tools=tools,
-                tracker=tracker,
-            ):
-                manager.save(session)
-                continue
-
             new_result = _handle_slash_new(query, manager, session)
             if new_result is not None:
                 session, history = new_result
@@ -744,7 +727,6 @@ def _run_repl(cfg_path: Path) -> None:
                     session.metadata[_PLAN_STATUS_METADATA_KEY] = "consumed"
 
             except KeyboardInterrupt:
-                WorkflowOrchestrator(workdir=settings.workdir).interrupt(session)
                 console.print("[dim]⏹ Interrupted.[/]\n")
             except Exception as exc:
                 t_name = type(exc).__name__
