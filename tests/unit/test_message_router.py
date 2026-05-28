@@ -204,6 +204,20 @@ def test_router_runs_agent_and_returns_last_assistant_text(settings, tmp_state_d
 def test_router_pending_bash_approval_executes_on_approve(settings, tmp_state_dir):
     manager = SessionManager(tmp_state_dir)
     session = manager.get_or_create("qq:private:user-1")
+    session.messages = [
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "tool-1", "name": "bash", "input": {"command": "rm -rf build"}}],
+        },
+        {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "tool-1", "content": "该命令需要你的授权..."}],
+        },
+        {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "该命令需要你的授权后才能执行。"}],
+        },
+    ]
     session.metadata[PENDING_BASH_APPROVAL_KEY] = {
         "command": "rm -rf build",
         "background": False,
@@ -241,11 +255,67 @@ def test_router_pending_bash_approval_executes_on_approve(settings, tmp_state_di
 
     assert reply.text == "端口已添加，建议继续验证防火墙规则。"
     assert PENDING_BASH_APPROVAL_KEY not in session.metadata
-    assert session.messages[-3]["content"][0]["type"] == "tool_result"
-    assert session.messages[-3]["content"][0]["tool_use_id"] == "tool-1"
-    assert session.messages[-3]["content"][0]["content"] == "approved:rm -rf build:True"
-    assert "Continue the original task from this result" in session.messages[-2]["content"]
+    assert session.messages[1]["content"][0]["type"] == "tool_result"
+    assert session.messages[1]["content"][0]["tool_use_id"] == "tool-1"
+    assert session.messages[1]["content"][0]["content"] == "approved:rm -rf build:True"
+    assert session.messages[-2]["content"].startswith("The user approved the pending bash command")
     assert session.messages[-1]["role"] == "assistant"
+    assert len(session.messages) == 6
+
+
+def test_router_pending_bash_approval_openai_tool_pairing_after_approve(settings, tmp_state_dir):
+    from mybot.llm.openai_adapter import _anthropic_to_openai_messages
+
+    manager = SessionManager(tmp_state_dir)
+    session = manager.get_or_create("qq:private:user-1")
+    session.messages = [
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "tool-1", "name": "bash", "input": {"command": "rm -rf build"}}],
+        },
+        {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "tool-1", "content": "该命令需要你的授权..."}],
+        },
+        {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "该命令需要你的授权后才能执行。"}],
+        },
+    ]
+    session.metadata[PENDING_BASH_APPROVAL_KEY] = {
+        "command": "rm -rf build",
+        "background": False,
+        "name": None,
+        "categories": ["delete"],
+        "reasons": ["recursive delete command detected"],
+        "created_at": 1.0,
+        "tool_use_id": "tool-1",
+        "request_summary": "continue",
+    }
+
+    router = MessageRouter(
+        settings=settings,
+        client=None,
+        session_manager=manager,
+        tool_handlers={
+            "bash": lambda **kwargs: "done"
+        },
+        tools=[],
+        allowed_users={"user-1"},
+        run_agent=lambda session, **_kwargs: None,
+    )
+
+    router.handle_message(IncomingMessage("qq", "conv-1", "user-1", "批准"))
+
+    session = manager.get_or_create("qq:private:user-1")
+    oai = _anthropic_to_openai_messages("", session.messages)
+    for index, message in enumerate(oai):
+        if message["role"] != "tool":
+            continue
+        previous = oai[index - 1] if index > 0 else None
+        assert previous is not None
+        assert previous.get("role") == "assistant"
+        assert previous.get("tool_calls")
 
 
 def test_router_pending_bash_approval_rejects_on_cancel(settings, tmp_state_dir):
@@ -307,6 +377,20 @@ def test_router_pending_bash_approval_requires_explicit_reply(settings, tmp_stat
 def test_router_pending_file_read_approval_executes_on_approve(settings, tmp_state_dir):
     manager = SessionManager(tmp_state_dir)
     session = manager.get_or_create("qq:private:user-1")
+    session.messages = [
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "tool-1", "name": "read_file", "input": {"path": "C:/tmp/outside.log"}}],
+        },
+        {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "tool-1", "content": "该文件需要授权读取..."}],
+        },
+        {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "该文件在工作区之外，需要授权。"}],
+        },
+    ]
     session.metadata[PENDING_FILE_READ_APPROVAL_KEY] = {
         "path": "C:/tmp/outside.log",
         "workdir": "D:/repo",
@@ -342,11 +426,12 @@ def test_router_pending_file_read_approval_executes_on_approve(settings, tmp_sta
 
     assert reply.text == "日志已读取，服务启动正常。"
     assert PENDING_FILE_READ_APPROVAL_KEY not in session.metadata
-    assert session.messages[-3]["content"][0]["type"] == "tool_result"
-    assert session.messages[-3]["content"][0]["tool_use_id"] == "tool-1"
-    assert session.messages[-3]["content"][0]["content"] == "approved:C:/tmp/outside.log:True:2"
+    assert session.messages[1]["content"][0]["type"] == "tool_result"
+    assert session.messages[1]["content"][0]["tool_use_id"] == "tool-1"
+    assert session.messages[1]["content"][0]["content"] == "approved:C:/tmp/outside.log:True:2"
     assert "outside-workspace file read" in session.messages[-2]["content"]
     assert session.messages[-1]["role"] == "assistant"
+    assert len(session.messages) == 6
 
 
 def test_router_pending_file_read_approval_rejects_on_cancel(settings, tmp_state_dir):

@@ -45,6 +45,29 @@ from mybot.transports.base import IncomingMessage, ReplyCallback, ReplyPayload
 
 log = logging.getLogger(__name__)
 
+
+def _replace_tool_result_content(session: Session, tool_use_id: str, content: str) -> bool:
+    """Update an existing tool_result in session history instead of appending a duplicate."""
+    if not tool_use_id:
+        return False
+    for message in reversed(session.messages):
+        if message.get("role") != "user":
+            continue
+        parts = message.get("content")
+        if not isinstance(parts, list):
+            continue
+        for part in parts:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") != "tool_result":
+                continue
+            if str(part.get("tool_use_id") or "") != tool_use_id:
+                continue
+            part["content"] = content
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class MessageRouteDecision:
     accepted: bool
@@ -230,19 +253,10 @@ class MessageRouter:
             )
             session.metadata.pop(PENDING_BASH_APPROVAL_KEY, None)
             tool_use_id = str(pending.get("tool_use_id") or "")
-            if tool_use_id:
-                session.messages.append(
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "tool_result",
-                                "tool_use_id": tool_use_id,
-                                "content": str(output),
-                            }
-                        ],
-                        "model": model_ref_from_settings(self._settings).to_dict(),
-                    }
+            if tool_use_id and not _replace_tool_result_content(session, tool_use_id, str(output)):
+                log.warning(
+                    "pending bash approval: tool_result not found for tool_use_id=%s; skipping duplicate append",
+                    tool_use_id,
                 )
             continuation_text = build_approval_continuation_text(pending, str(output))
             session.messages.append(
@@ -310,19 +324,10 @@ class MessageRouter:
             )
             session.metadata.pop(PENDING_FILE_READ_APPROVAL_KEY, None)
             tool_use_id = str(pending.get("tool_use_id") or "")
-            if tool_use_id:
-                session.messages.append(
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "tool_result",
-                                "tool_use_id": tool_use_id,
-                                "content": str(output),
-                            }
-                        ],
-                        "model": model_ref_from_settings(self._settings).to_dict(),
-                    }
+            if tool_use_id and not _replace_tool_result_content(session, tool_use_id, str(output)):
+                log.warning(
+                    "pending file read approval: tool_result not found for tool_use_id=%s; skipping duplicate append",
+                    tool_use_id,
                 )
             continuation_text = build_file_read_approval_continuation_text(pending, str(output))
             session.messages.append(
