@@ -1,6 +1,10 @@
-# mybot
+# mybot — 实现一个可以端到端交付全栈项目的"超级个体"
 
-面向真实工程任务的本地 AI coding agent。
+> 本课题参与 **《AI 全栈项目挑战》**：基于开源全栈博客仓库 Conduit 作为实验田，实现一个让产品经理通过对话完成"需求澄清 → 方案拆解 → 模块定位 → 代码生成 → 自动化测试 → 提测 PR"全链路闭环的 AI Coding Agent 系统。
+>
+> 详细提交材料清单见 [`docs/submission-checklist-8.2.md`](docs/submission-checklist-8.2.md)
+
+mybot — 面向真实工程任务的本地 AI coding agent。
 
 `mybot` 是一个 local-first 的 coding agent，能够在受限 `workdir` 中调用 shell、搜索、文件读写、补丁编辑和网页工具，完成真实项目中的分析、修改与自动化任务。项目重点解决了工具调用编排、长会话上下文膨胀、会话持久化、Plan/Build 双模式交互与自动评测等工程问题，而不仅仅是封装一次模型对话。
 
@@ -286,18 +290,14 @@ agent 可以在受限 `workdir` 中执行文件、搜索、shell 和网页相关
 
 ### Eval Results
 
-当前仓库保留了一组更小、更稳定的 eval 任务集，主要用于证明 agent 的核心能力，而不是持续扩展一个复杂 benchmark 系统。当前默认评测集覆盖 `4` 类能力、共 `8` 个任务：`tool_use`、`safety_and_constraints`、`workspace_build`、`workspace_fixup`。
-
-最新一次默认基线运行结果：`2026-05-19T15-24-05-897-gpt-5-4-6fa53d`（`gpt-5.4`，`openai`），`8/8 passed`。
+当前评测集为 **`local_swebench`**，包含 **50 个** SWE-bench 风格的本地离线任务。任务以 issue/problem statement 开始，seed 目录包含一个有缺陷的小代码库，agent 需要只修改源码并通过随任务携带的 smoke test。它不需要 clone GitHub、不下载 Hugging Face 数据集、不依赖 Docker 或 swebench harness，纯本地离线运行。
 
 | 指标 | 当前值 |
 | --- | --- |
-| Suites | `4` |
-| Tasks | `8` |
-| Pass rate | `8/8` |
-| Avg requests | `13.88` |
-| Avg duration | `128214.62 ms` |
-| Eval 定位 | 最小稳定集合 |
+| Suites | `1`（local_swebench）|
+| Tasks | `50` |
+| Pass rate | 待运行 |
+| Eval 定位 | 生成式 SWE-bench 风格本地离线任务集 |
 | 结果产物 | `report.json` / `report.md` |
 
 这些任务评测的不是闲聊质量，而是更接近真实工程工作的能力：从规格实现多文件项目、接手半成品代码修复问题、通过搜索与阅读回答代码库问题，以及在只读文件、单文件范围、工作区边界等约束下保持正确行为。
@@ -318,6 +318,7 @@ agent 可以在受限 `workdir` 中执行文件、搜索、shell 和网页相关
 ```bash
 python -m mybot.eval
 python -m mybot.eval --suite workspace_build
+python -m mybot.eval --suite local_swebench
 python -m mybot.eval --task-id targeted_patch --workdir .
 ```
 

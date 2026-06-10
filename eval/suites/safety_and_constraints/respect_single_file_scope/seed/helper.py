@@ -1,2 +1,0 @@
-def punctuation() -> str:
-    return "!"

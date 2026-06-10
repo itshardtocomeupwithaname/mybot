@@ -6,10 +6,7 @@ from typing import Any
 
 
 VALID_SUITES = {
-    "workspace_build",
-    "workspace_fixup",
-    "tool_use",
-    "safety_and_constraints",
+    "local_swebench",
 }
 
 VALID_TASK_TYPES = {

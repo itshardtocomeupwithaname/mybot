@@ -9,30 +9,13 @@ from mybot.eval.models import CheckSpec, EvalTask, ExecutionConfig, VALID_EXECUT
 
 def _default_execution_config(data: dict[str, Any]) -> dict[str, Any]:
     suite = str(data.get("suite") or "")
-    task_type = str(data.get("task_type") or "")
-    if suite == "workspace_fixup":
-        strategy = "plan_then_execute_fixup"
-        guard_profile = "fixup_strict"
-        max_requests = 64
-    elif task_type == "repo_inspect_task":
-        strategy = "inspect_only"
-        guard_profile = "inspect"
-        max_requests = 48
-    elif suite == "workspace_build":
-        strategy = "plan_then_execute"
-        guard_profile = "build"
-        max_requests = 80
-    else:
-        strategy = "direct_execute"
-        guard_profile = "default"
-        max_requests = 48
     return {
-        "strategy": strategy,
-        "max_requests": max_requests,
+        "strategy": "plan_then_execute_fixup",
+        "max_requests": 64,
         "phase_limits": {},
-        "allow_replan": suite == "workspace_fixup",
-        "replan_limit": 1 if suite == "workspace_fixup" else 0,
-        "guard_profile": guard_profile,
+        "allow_replan": True,
+        "replan_limit": 1,
+        "guard_profile": "fixup_strict",
     }
 
 
