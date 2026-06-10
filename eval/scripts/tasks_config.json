@@ -1,0 +1,15 @@
+{
+  "description": "Real GitHub PR bug-fix tasks for mybot eval",
+  "tasks": [
+    {"repo": "pallets/click", "pr": 3509, "suite": "real_repos"},
+    {"repo": "pallets/click", "pr": 3533, "suite": "real_repos"},
+    {"repo": "pallets/flask", "pr": 5928, "suite": "real_repos"},
+    {"repo": "pallets/flask", "pr": 5903, "suite": "real_repos"},
+    {"repo": "pallets/flask", "pr": 6013, "suite": "real_repos"},
+    {"repo": "encode/httpx", "pr": 3699, "suite": "real_repos"},
+    {"repo": "encode/httpx", "pr": 3673, "suite": "real_repos"},
+    {"repo": "encode/starlette", "pr": 2796, "suite": "real_repos"},
+    {"repo": "pydantic/pydantic", "pr": 11111, "suite": "real_repos"},
+    {"repo": "Textualize/rich", "pr": 4006, "suite": "real_repos"}
+  ]
+}

@@ -103,6 +103,7 @@ def _wrap_handlers(raw_handlers, trace: list[ToolCallRecord]):
         def _make(name, handler):
             def _wrapped(**kwargs):
                 try:
+                    _print_tool_progress(len(trace) + 1, name, kwargs)
                     if name == "read_file":
                         path = str(kwargs.get("path", "")).strip().lower()
                         read_counts[path] = read_counts.get(path, 0) + 1
@@ -140,6 +141,22 @@ def _wrap_handlers(raw_handlers, trace: list[ToolCallRecord]):
             return _wrapped
         wrapped[name] = _make(name, handler)
     return wrapped
+
+
+def _print_tool_progress(index: int, name: str, kwargs: dict) -> None:
+    detail = ""
+    if name == "read_file":
+        detail = str(kwargs.get("path") or "")
+    elif name == "grep":
+        detail = str(kwargs.get("pattern") or "")[:80]
+    elif name == "glob":
+        detail = str(kwargs.get("pattern") or "")[:80]
+    elif name == "bash":
+        detail = str(kwargs.get("command") or "")[:100]
+    elif name in ("write_file", "replace_in_file", "apply_patch"):
+        detail = str(kwargs.get("path") or kwargs.get("filePath") or "")[:100]
+    suffix = f" {detail}" if detail else ""
+    print(f"    tool[{index}]: {name}{suffix}", flush=True)
 
 
 def _extract_final_answer(session: Session) -> str:

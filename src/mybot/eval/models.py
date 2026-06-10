@@ -7,12 +7,14 @@ from typing import Any
 
 VALID_SUITES = {
     "local_swebench",
+    "real_repos",
 }
 
 VALID_TASK_TYPES = {
     "workspace_task",
     "repo_inspect_task",
     "single_file_fix_task",
+    "git_repo_task",
 }
 
 VALID_EXECUTION_STRATEGIES = {
@@ -49,6 +51,7 @@ class EvalTask:
     task_dir: Path
     workspace_target_dir: str
     seed_copy_from: str | None
+    setup_commands: list[str]
     execution: ExecutionConfig
     checks: list[CheckSpec]
 

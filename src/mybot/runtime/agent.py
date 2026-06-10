@@ -9,6 +9,8 @@ Most helper logic now lives in:
 from __future__ import annotations
 
 import logging
+import random
+import time
 from rich.console import Console
 
 from mybot.app.config import Settings
@@ -27,7 +29,9 @@ from mybot.tools.definitions import ToolHandlers
 
 log = logging.getLogger(__name__)
 
-_EMPTY_ASSISTANT_RETRY_LIMIT = 1
+_EMPTY_ASSISTANT_RETRY_LIMIT = 3
+_EMPTY_RESPONSE_BASE_DELAY = 1.0
+_EMPTY_RESPONSE_MAX_DELAY = 30.0
 
 
 def agent_loop(
@@ -94,11 +98,17 @@ def agent_loop(
         elif not interrupted:
             if empty_response_retries < _EMPTY_ASSISTANT_RETRY_LIMIT:
                 empty_response_retries += 1
+                delay = min(
+                    _EMPTY_RESPONSE_BASE_DELAY * (2 ** (empty_response_retries - 1)),
+                    _EMPTY_RESPONSE_MAX_DELAY,
+                ) + random.uniform(0, 0.5)
                 log.warning(
-                    "Received empty assistant response; retrying request (%s/%s)",
+                    "Received empty assistant response; retrying in %.1fs (%s/%s)",
+                    delay,
                     empty_response_retries,
                     _EMPTY_ASSISTANT_RETRY_LIMIT,
                 )
+                time.sleep(delay)
                 continue
             raise RuntimeError("provider returned empty assistant response")
 

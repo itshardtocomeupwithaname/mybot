@@ -74,15 +74,23 @@ def _write_interim_report(results_path: Path, output_dir: Path, model_id: str, t
 
 def build_summary(results) -> EvalSummary:
     total = len(results)
-    passed = sum(1 for r in results if r.success)
+    passed = sum(1 for r in results if (r.success if hasattr(r, "success") else r.get("success")))
     failed = total - passed
+    def _get(r, key, default=0):
+        return getattr(r, key, None) if hasattr(r, key) else r.get(key, default)
+    scores = []
+    for r in results:
+        score = _get(r, "score", 0)
+        max_score = _get(r, "max_score", 1)
+        scores.append(score / max_score if max_score else 0)
+    avg_score = sum(scores) / len(scores) if scores else 0.0
     return EvalSummary(
         total=total,
         passed=passed,
         failed=failed,
-        avg_score=(sum(r.score / r.max_score for r in results) / total) if total else 0.0,
-        avg_requests=(sum(r.request_count for r in results) / total) if total else 0.0,
-        avg_duration_ms=(sum(r.duration_ms for r in results) / total) if total else 0.0,
+        avg_score=avg_score,
+        avg_requests=(sum(_get(r, "request_count", 0) for r in results) / total) if total else 0.0,
+        avg_duration_ms=(sum(_get(r, "duration_ms", 0) for r in results) / total) if total else 0.0,
     )
 
 

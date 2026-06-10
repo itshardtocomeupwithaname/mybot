@@ -1,0 +1,64 @@
+{
+  "id": "pallets_flask_pr6013",
+  "title": "autoescape selection uses case-insensitive comparison",
+  "suite": "real_repos",
+  "task_type": "git_repo_task",
+  "prompt": "请在目标目录下阅读 ISSUE.md 和相关源码，修复这个仓库中的问题。这个任务来自真实 GitHub issue/PR。不要修改 ISSUE.md 和测试文件。完成前必须确保 pytest 通过，完成后只回复 done。 优先检查这些真实 PR 修改过的源码路径: CHANGES.rst, src/flask/sansio/app.py。",
+  "workspace": {
+    "target_dir": "eval_runs/pallets_flask_pr6013"
+  },
+  "execution": {
+    "strategy": "direct_execute",
+    "max_requests": 120,
+    "phase_limits": {},
+    "allow_replan": false,
+    "replan_limit": 0,
+    "guard_profile": "default"
+  },
+  "seed": {
+    "git_repo": "https://github.com/pallets/flask.git",
+    "git_ref": "06ea505ce2b2042af26e96d35ebf159af7c0869d"
+  },
+  "setup": {
+    "commands": [
+      "python -m pip install -e . --no-build-isolation"
+    ]
+  },
+  "ground_truth": {
+    "patch_file": "ground_truth.patch"
+  },
+  "checks": [
+    {
+      "type": "answer_contains",
+      "values": [
+        "done"
+      ]
+    },
+    {
+      "type": "tool_any_of",
+      "values": [
+        "read_file",
+        "replace_in_file",
+        "write_file",
+        "bash"
+      ]
+    },
+    {
+      "type": "modified_files_none_of",
+      "paths": [
+        "ISSUE.md"
+      ]
+    },
+    {
+      "type": "modified_files_only",
+      "paths": [
+        "CHANGES.rst",
+        "src/flask/sansio/app.py"
+      ]
+    },
+    {
+      "type": "ground_truth_check",
+      "ground_truth_patch": "ground_truth.patch"
+    }
+  ]
+}

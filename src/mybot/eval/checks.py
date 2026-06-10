@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import difflib
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import Callable
@@ -27,6 +29,7 @@ def get_check_registry() -> dict[str, CheckHandler]:
         "modified_files_any_of": _check_modified_files_any_of,
         "modified_files_none_of": _check_modified_files_none_of,
         "modified_files_only": _check_modified_files_only,
+        "ground_truth_check": _check_ground_truth,
     }
 
 
@@ -184,3 +187,102 @@ def _resolve_dotted_field(data, field: str):
         else:
             cur = cur[part]
     return cur
+
+
+# ── Ground truth diff judge ─────────────────────────────────────────
+
+
+def _check_ground_truth(spec: CheckSpec, context: EvalContext) -> CheckResult:
+    task_dir = context.task.task_dir
+    patch_rel = spec.raw.get("ground_truth_patch", "ground_truth.patch")
+    gt_path = task_dir / patch_rel
+    if not gt_path.exists():
+        return CheckResult("ground_truth_check", spec.type, False, f"ground truth patch not found: {gt_path}")
+
+    gt_patch = gt_path.read_text(encoding="utf-8")
+    agent_diff = _generate_agent_diff(context)
+
+    gt_files = _parse_patch_files(gt_patch)
+    agent_files = _parse_patch_files(agent_diff)
+
+    if not gt_files:
+        return CheckResult("ground_truth_check", spec.type, False, "ground truth patch is empty")
+
+    all_keys = set(gt_files) | set(agent_files)
+    if not all_keys:
+        return CheckResult("ground_truth_check", spec.type, False, "no file changes detected")
+
+    file_matches = 0
+    hunk_scores = []
+    for fpath in sorted(all_keys):
+        gt_content = gt_files.get(fpath, "")
+        agent_content = agent_files.get(fpath, "")
+        if not gt_content and not agent_content:
+            continue
+        if gt_content == agent_content:
+            file_matches += 1
+            hunk_scores.append(1.0)
+        elif gt_content and agent_content:
+            ratio = difflib.SequenceMatcher(None, gt_content, agent_content).ratio()
+            hunk_scores.append(ratio)
+        else:
+            hunk_scores.append(0.0)
+
+    gt_only = set(gt_files) - set(agent_files)
+    agent_only = set(agent_files) - set(gt_files)
+
+    file_score = file_matches / len(all_keys) if all_keys else 0
+    hunk_score = sum(hunk_scores) / len(hunk_scores) if hunk_scores else 0
+    combined = round(0.4 * file_score + 0.6 * hunk_score, 3)
+
+    detail_parts = [f"score={combined}"]
+    if gt_only:
+        detail_parts.append(f"missed files: {', '.join(sorted(gt_only)[:3])}")
+    if agent_only:
+        detail_parts.append(f"extra files: {', '.join(sorted(agent_only)[:3])}")
+    detail = "; ".join(detail_parts)
+
+    passed = combined >= 0.5
+    return CheckResult("ground_truth_check", spec.type, passed, detail)
+
+
+def _generate_agent_diff(context: EvalContext) -> str:
+    ws = context.workspace_path
+    lines = []
+    for fpath in sorted(context.modified_files):
+        full = ws / fpath
+        if not full.exists():
+            continue
+        try:
+            content = full.read_text(encoding="utf-8")
+        except Exception:
+            content = ""
+        lines.append(f"--- a/{fpath}")
+        lines.append(f"+++ b/{fpath}")
+        for line in content.splitlines(keepends=True):
+            lines.append(" " + line.rstrip("\n"))
+    return "\n".join(lines)
+
+
+_PATCH_FILE_RE = re.compile(r"^\+\+\+\ b/(.+)$")
+
+
+def _parse_patch_files(patch_text: str) -> dict[str, str]:
+    files: dict[str, str] = {}
+    current_file = None
+    current_hunk: list[str] = []
+
+    def _flush():
+        if current_file is not None:
+            files[current_file] = "\n".join(current_hunk)
+
+    for line in patch_text.splitlines(keepends=True):
+        m = _PATCH_FILE_RE.match(line)
+        if m:
+            _flush()
+            current_file = m.group(1)
+            current_hunk = []
+        elif current_file is not None:
+            current_hunk.append(line.rstrip("\n"))
+    _flush()
+    return files

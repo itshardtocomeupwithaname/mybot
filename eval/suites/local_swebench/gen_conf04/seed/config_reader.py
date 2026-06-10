@@ -1,8 +1,0 @@
-config = {
-    "host": "0.0.0.0",
-    "port": 8080,
-}
-
-
-def get(key, default=None):
-    return config[key]

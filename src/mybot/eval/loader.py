@@ -51,6 +51,8 @@ def load_task(task_json_path: Path) -> EvalTask:
     validate_task_data(data, task_json_path)
     checks = [CheckSpec(type=str(item["type"]), raw=dict(item)) for item in data["checks"]]
     seed = data.get("seed") or {}
+    setup = data.get("setup") or {}
+    setup_commands = [str(cmd) for cmd in setup.get("commands", [])] if isinstance(setup, dict) else []
     execution = _parse_execution_config(data, task_json_path)
     return EvalTask(
         id=str(data["id"]),
@@ -61,6 +63,7 @@ def load_task(task_json_path: Path) -> EvalTask:
         task_dir=task_json_path.parent.resolve(),
         workspace_target_dir=str(data["workspace"]["target_dir"]),
         seed_copy_from=str(seed["copy_from"]) if seed.get("copy_from") else None,
+        setup_commands=setup_commands,
         execution=execution,
         checks=checks,
     )
