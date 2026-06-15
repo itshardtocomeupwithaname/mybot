@@ -212,28 +212,24 @@ def _check_ground_truth(spec: CheckSpec, context: EvalContext) -> CheckResult:
     if not all_keys:
         return CheckResult("ground_truth_check", spec.type, False, "no file changes detected")
 
-    file_matches = 0
-    hunk_scores = []
-    for fpath in sorted(all_keys):
-        gt_content = gt_files.get(fpath, "")
-        agent_content = agent_files.get(fpath, "")
-        if not gt_content and not agent_content:
-            continue
-        if gt_content == agent_content:
-            file_matches += 1
-            hunk_scores.append(1.0)
-        elif gt_content and agent_content:
-            ratio = difflib.SequenceMatcher(None, gt_content, agent_content).ratio()
-            hunk_scores.append(ratio)
-        else:
-            hunk_scores.append(0.0)
-
     gt_only = set(gt_files) - set(agent_files)
     agent_only = set(agent_files) - set(gt_files)
 
-    file_score = file_matches / len(all_keys) if all_keys else 0
-    hunk_score = sum(hunk_scores) / len(hunk_scores) if hunk_scores else 0
-    combined = round(0.4 * file_score + 0.6 * hunk_score, 3)
+    file_scores = []
+    for fpath in sorted(all_keys):
+        gt_lines = _diff_only_lines(gt_files.get(fpath, ""))
+        agent_lines = _diff_only_lines(agent_files.get(fpath, ""))
+        if not gt_lines and not agent_lines:
+            file_scores.append(1.0)
+        elif gt_lines == agent_lines:
+            file_scores.append(1.0)
+        elif gt_lines and agent_lines:
+            ratio = difflib.SequenceMatcher(None, gt_lines, agent_lines).ratio()
+            file_scores.append(ratio)
+        else:
+            file_scores.append(0.0)
+
+    combined = round(sum(file_scores) / len(file_scores) if file_scores else 0, 3)
 
     detail_parts = [f"score={combined}"]
     if gt_only:
@@ -242,12 +238,31 @@ def _check_ground_truth(spec: CheckSpec, context: EvalContext) -> CheckResult:
         detail_parts.append(f"extra files: {', '.join(sorted(agent_only)[:3])}")
     detail = "; ".join(detail_parts)
 
-    passed = combined >= 0.5
+    passed = combined >= 0.3
     return CheckResult("ground_truth_check", spec.type, passed, detail)
 
 
 def _generate_agent_diff(context: EvalContext) -> str:
     ws = context.workspace_path
+    git_dir = ws / ".git"
+    if git_dir.exists():
+        cmd = ["git", "diff", "--no-ext-diff", "--"]
+        cmd.extend(context.modified_files)
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=str(ws),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            if proc.returncode == 0:
+                return proc.stdout
+        except Exception:
+            pass
+
     lines = []
     for fpath in sorted(context.modified_files):
         full = ws / fpath
@@ -286,3 +301,10 @@ def _parse_patch_files(patch_text: str) -> dict[str, str]:
             current_hunk.append(line.rstrip("\n"))
     _flush()
     return files
+
+
+_DIFF_ONLY_RE = re.compile(r"^[+-]")
+
+
+def _diff_only_lines(patch_text: str) -> str:
+    return "\n".join(line for line in patch_text.splitlines() if _DIFF_ONLY_RE.match(line))

@@ -1,0 +1,25 @@
+diff --git a/httpx/__init__.py b/httpx/__init__.py
+index e9addde071..63225040ba 100644
+--- a/httpx/__init__.py
++++ b/httpx/__init__.py
+@@ -50,6 +50,7 @@ def main() -> None:  # type: ignore
+     "DecodingError",
+     "delete",
+     "DigestAuth",
++    "FunctionAuth",
+     "get",
+     "head",
+     "Headers",
+diff --git a/httpx/_auth.py b/httpx/_auth.py
+index b03971ab4b..9d24faed99 100644
+--- a/httpx/_auth.py
++++ b/httpx/_auth.py
+@@ -16,7 +16,7 @@
+     from hashlib import _Hash
+ 
+ 
+-__all__ = ["Auth", "BasicAuth", "DigestAuth", "NetRCAuth"]
++__all__ = ["Auth", "BasicAuth", "DigestAuth", "FunctionAuth", "NetRCAuth"]
+ 
+ 
+ class Auth:

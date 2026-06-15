@@ -12,7 +12,7 @@ from mybot.sessions import Session
 from mybot.runtime.token_tracker import TokenTracker
 from mybot.tools.definitions import build_tool_registry
 
-from mybot.eval.task_types.workspace_task import _EVAL_EXECUTION_GUIDE, _classify_failure_category
+from mybot.eval.task_types.workspace_task import _EVAL_EXECUTION_GUIDE, _classify_failure_category, _filter_eval_tools, _is_standalone_cd
 
 from .base import EvalExecutionStrategy
 
@@ -113,6 +113,8 @@ def _wrap_handlers(raw_handlers, trace: list[ToolCallRecord]):
 
                     if name == "bash":
                         cmd = str(kwargs.get("command", "")).strip()
+                        if _is_standalone_cd(cmd):
+                            return "Error: eval guard blocked standalone cd. The current working directory is already the task workspace."
                         lower = cmd.lower()
                         is_type_view = lower.startswith("type ") or lower.startswith("cmd /c type ")
                         is_probe_script = lower.startswith("python -c") and (
@@ -156,6 +158,7 @@ class PlanThenExecuteStrategy(EvalExecutionStrategy):
         )
         tool_trace: list[ToolCallRecord] = []
         handlers, tools = build_tool_registry(task_settings, client, mcp_manager=mcp_manager)
+        handlers, tools = _filter_eval_tools(handlers, tools)
         wrapped_handlers = _wrap_handlers(handlers, tool_trace)
         tracker = TokenTracker(model_id=task_settings.model_id)
         session = Session.empty(f"eval-{task.id}")

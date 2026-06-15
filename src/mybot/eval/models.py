@@ -8,6 +8,7 @@ from typing import Any
 VALID_SUITES = {
     "local_swebench",
     "real_repos",
+    "real_repos_clean",
 }
 
 VALID_TASK_TYPES = {
@@ -22,6 +23,7 @@ VALID_EXECUTION_STRATEGIES = {
     "inspect_only",
     "plan_then_execute",
     "plan_then_execute_fixup",
+    "real_repo_fixup",
 }
 
 

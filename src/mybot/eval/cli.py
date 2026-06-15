@@ -169,6 +169,8 @@ def main(argv: list[str] | None = None) -> int:
                 "error": result.error,
                 "final_answer": result.final_answer[:200],
                 "failure_category": result.failure_category,
+                "modified_files": result.modified_files,
+                "checks": [asdict(check) for check in result.checks],
             })
 
             if i % 10 == 0 or i == total:

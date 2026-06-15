@@ -17,3 +17,8 @@ eval/results/
 eval_runs/
 .opencode/
 .claude/
+logs/
+eval/cache/
+eval/tmp_test_result*.json
+tmp_verify/
+=4.0.0

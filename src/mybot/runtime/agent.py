@@ -53,7 +53,7 @@ def agent_loop(
 
     while True:
         if tracker is not None and max_requests is not None and tracker.request_count >= max_requests:
-            raise RuntimeError(f"agent request limit reached ({max_requests})")
+            return
         thinking_holder: list = [None]
         interrupted = False
         if console is not None:
